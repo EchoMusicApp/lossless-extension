@@ -89,3 +89,20 @@ test('PUBLIC_BASE_URL sets the relay origin', async () => {
   assert.equal(body.url, `https://addon.example.com/c/play/${id}?quality=lossless`);
   assert.throws(() => loadConfig({ PUBLIC_BASE_URL: 'not a url' }));
 });
+
+test('backend 4xx on search becomes 502, favicon is 204', async () => {
+  const live = createApp({ QOBUZ_ID_SECRET: 'test-secret' });
+  const realFetch = globalThis.fetch;
+  for (const status of [401, 404]) {
+    globalThis.fetch = (async () => new Response(JSON.stringify({ success: false, error: 'x' }), { status, headers: { 'content-type': 'application/json' } })) as typeof fetch;
+    try {
+      for (const prefix of ['/a', '/d']) {
+        const res = await live.fetch(new Request(`https://example.test${prefix}/search?q=x`));
+        assert.equal(res.status, 502, `${prefix} with upstream ${status}`);
+      }
+    } finally {
+      globalThis.fetch = realFetch;
+    }
+  }
+  assert.equal((await call('/favicon.ico')).status, 204);
+});

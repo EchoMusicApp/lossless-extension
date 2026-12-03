@@ -36,7 +36,7 @@ export class MonochromeProvider {
                     throw new UpstreamError(502, 'Monochrome returned invalid JSON');
                 }
                 if (!response.ok)
-                    throw new UpstreamError(response.status >= 500 ? 502 : response.status, 'Monochrome request failed');
+                    throw new UpstreamError(response.status === 404 ? 404 : 502, 'Monochrome request failed');
                 return body;
             }
             catch (error) {

@@ -226,7 +226,12 @@ export function createApp(env: Env): App {
                 "public, max-age=10, s-maxage=30, stale-while-revalidate=120",
             },
           );
-        throw error;
+        // A failed upstream search is a gateway failure, not a bad request:
+        // a 401 or 404 from the backend means the backend is broken.
+        if (error instanceof AppError) throw error;
+        const status = (error as { status?: unknown }).status;
+        if (typeof status === "number" && status >= 500) throw error;
+        throw new AppError(502, "upstream service unavailable");
       }
     });
 
@@ -311,6 +316,12 @@ export function createApp(env: Env): App {
 
   get(/^\/$/, async () => respond(200, homePage));
   get(/^\/health$/, async () => respond(200, { ok: true }));
+  get(/^\/favicon\.ico$/, async () =>
+    new Response(null, {
+      status: 204,
+      headers: { "Cache-Control": "public, max-age=86400" },
+    }),
+  );
 
   registerAddon("", createProvider(config), manifests.root);
   registerAddon("/a", createSourceProvider(config, "qobuzdl"), manifests.qobuzdl);

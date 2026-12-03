@@ -46,7 +46,7 @@ export class LastBabeProvider {
                     throw new UpstreamError(502, 'LastBabe returned invalid JSON');
                 }
                 if (!response.ok) {
-                    const error = new UpstreamError(retryable(response.status) ? 502 : response.status === 404 ? 404 : 400, 'LastBabe backend request failed');
+                    const error = new UpstreamError(retryable(response.status) || response.status !== 404 ? 502 : 404, 'LastBabe backend request failed');
                     if (!retryable(response.status) || attempt >= this.config.upstreamRetries)
                         throw error;
                     lastError = error;
