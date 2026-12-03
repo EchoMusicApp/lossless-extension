@@ -7,7 +7,7 @@ import type { Env } from "./config.js";
 const apps = new WeakMap<object, App>();
 
 export default {
-  async fetch(request: Request, env: Env): Promise<Response> {
+  async fetch(request: Request, env: Env, ctx?: { waitUntil(promise: Promise<unknown>): void }): Promise<Response> {
     let app = apps.get(env);
     if (!app) {
       try {
@@ -26,6 +26,6 @@ export default {
       }
       apps.set(env, app);
     }
-    return app.fetch(request);
+    return app.fetch(request, ctx ? (promise) => ctx.waitUntil(promise) : undefined);
   },
 };

@@ -13,6 +13,8 @@ export const DEFAULT_RELAY_OPTIONS = {
     maxSubrequests: 45,
     firstChunk: 64 * 1024,
     retries: 2,
+    seekWindow: 1536 * 1024,
+    seekWindowChunks: 12,
 };
 export class RelayError extends Error {
     status;
@@ -77,20 +79,155 @@ function rememberSize(url, total) {
         knownSizes.delete(knownSizes.keys().next().value);
     knownSizes.set(url, total);
 }
+const SPAN_TTL_MS = 120_000;
+const SPAN_MAX_BYTES = 40 * 1024 * 1024;
+const spans = [];
+let spanBytes = 0;
+/**
+ * The span holding `pos`. With `ready`, only one whose bytes have arrived:
+ * a single upstream connection is slow (often under 1 Mbps), so waiting for
+ * a span still in flight can take longer than a fresh request.
+ */
+function findSpan(url, pos, ready = false) {
+    const now = Date.now();
+    while (spans.length && now - spans[0].at > SPAN_TTL_MS)
+        dropOldestSpan();
+    for (let i = spans.length - 1; i >= 0; i -= 1) {
+        const span = spans[i];
+        if (span.url !== url || span.from > pos || pos > span.to)
+            continue;
+        if (!ready)
+            return span;
+        if (span.bytes && pos - span.from < span.bytes.byteLength)
+            return span;
+    }
+    return undefined;
+}
+function dropOldestSpan() {
+    const span = spans.shift();
+    if (span)
+        spanBytes -= span.to - span.from + 1;
+}
+function addSpan(url, from, to, data) {
+    const span = {
+        url,
+        from,
+        to,
+        data: data.then((bytes) => (span.bytes = bytes), () => null),
+        at: Date.now(),
+    };
+    spans.push(span);
+    spanBytes += to - from + 1;
+    while (spanBytes > SPAN_MAX_BYTES && spans.length > 1)
+        dropOldestSpan();
+    return span.data;
+}
+/** Test hook: forget cached spans and file sizes. */
+export function resetRelayCache() {
+    spans.length = 0;
+    spanBytes = 0;
+    knownSizes.clear();
+}
+async function collect(stream) {
+    const parts = [];
+    let size = 0;
+    const reader = stream.getReader();
+    for (;;) {
+        const { done, value } = await reader.read();
+        if (done)
+            break;
+        parts.push(value);
+        size += value.byteLength;
+    }
+    const out = new Uint8Array(size);
+    let at = 0;
+    for (const part of parts) {
+        out.set(part, at);
+        at += part.byteLength;
+    }
+    return out;
+}
+/**
+ * Answers a range that starts inside the seek cache: cached bytes first,
+ * then (only if the player keeps reading) a relay from where they end.
+ */
+function fromCache(url, start, end, total, contentType, options, waitUntil) {
+    const length = end - start + 1;
+    let pos = start;
+    let tail;
+    const body = new ReadableStream({
+        async pull(controller) {
+            try {
+                if (pos > end) {
+                    controller.close();
+                    return;
+                }
+                if (!tail) {
+                    const span = findSpan(url, pos, true);
+                    if (span) {
+                        const piece = span.bytes.subarray(pos - span.from, Math.min(span.bytes.byteLength, end - span.from + 1));
+                        pos += piece.byteLength;
+                        controller.enqueue(piece);
+                        return;
+                    }
+                    const rest = await relay(url, `bytes=${pos}-${end}`, "GET", contentType, options, waitUntil, false);
+                    if (rest.status !== 206 || !rest.body)
+                        throw new RelayError(502, `relay of ${pos}-${end}: ${rest.status}`);
+                    tail = rest.body.getReader();
+                }
+                const { done, value } = await tail.read();
+                if (done) {
+                    if (pos <= end)
+                        throw new RelayError(502, `relay stopped at ${pos} of ${end}`);
+                    controller.close();
+                    return;
+                }
+                pos += value.byteLength;
+                controller.enqueue(value);
+            }
+            catch (error) {
+                controller.error(error);
+            }
+        },
+        cancel() {
+            tail?.cancel().catch(() => undefined);
+        },
+    });
+    const headers = new Headers({
+        "content-type": contentType,
+        "content-length": String(length),
+        "accept-ranges": "bytes",
+        "cache-control": "public, max-age=3600",
+        "content-range": `bytes ${start}-${end}/${total}`,
+        "x-relay-cache": "hit",
+    });
+    return new Response(withLength(body, length), { status: 206, headers });
+}
 /**
  * Relays `url` for a client request with the given Range header. All
  * `parallel` connections start at once: the first chunks are small so the
  * player gets audio quickly, and later chunks grow to amortise per-request
  * latency. Resolves once the first chunk's headers arrive; the body streams.
  */
-export async function relayAudio(url, rangeHeader, method, contentType, options = DEFAULT_RELAY_OPTIONS) {
+export async function relayAudio(url, rangeHeader, method, contentType, options = DEFAULT_RELAY_OPTIONS, waitUntil) {
+    return relay(url, rangeHeader, method, contentType, options, waitUntil, true);
+}
+async function relay(url, rangeHeader, method, contentType, options, waitUntil, useCache) {
     const parsed = parseRange(rangeHeader);
+    // `abort` stops the bulk of the transfer when the player hangs up; `keep`
+    // covers the requests that fill the seek cache, which run to completion.
     const abort = new AbortController();
+    const keep = new AbortController();
+    const stopAll = () => {
+        abort.abort();
+        keep.abort();
+    };
+    const background = [];
     const baseHeaders = { accept: "*/*" };
-    const get = (range) => fetch(url, { headers: range ? { ...baseHeaders, range } : baseHeaders, signal: abort.signal });
+    const get = (range, signal) => fetch(url, { headers: range ? { ...baseHeaders, range } : baseHeaders, signal });
     // Ranges we don't split go straight through as one request.
     if (parsed === "passthrough")
-        return finish(await get(rangeHeader), method, contentType);
+        return finish(await get(rangeHeader, abort.signal), method, contentType);
     const start = parsed?.start ?? 0;
     const known = knownSizes.get(url);
     if (known !== undefined && start >= known) {
@@ -100,6 +237,8 @@ export async function relayAudio(url, rangeHeader, method, contentType, options 
         });
     }
     const wantedEnd = known === undefined ? parsed?.end : Math.min(parsed?.end ?? known - 1, known - 1);
+    if (useCache && method === "GET" && parsed && known !== undefined && findSpan(url, start, true))
+        return fromCache(url, start, wantedEnd, known, contentType, options, waitUntil);
     // Initial chunks: first, 2x, 4x, 8x, 16x, 16x of `firstChunk`, launched
     // together before the file size is known (chunks past the end come back
     // 416 and count as empty).
@@ -114,11 +253,13 @@ export async function relayAudio(url, rangeHeader, method, contentType, options 
         initial.push({ from: cursor, to });
         cursor = to + 1;
     }
-    const firstResponse = get(`bytes=${initial[0].from}-${initial[0].to}`);
+    const firstResponse = get(`bytes=${initial[0].from}-${initial[0].to}`, keep.signal);
     const pending = [];
-    const launch = (chunk) => {
-        const p = fetchChunk(chunk);
+    const launch = (chunk, cache = false) => {
+        const p = fetchChunk(chunk, cache ? keep.signal : abort.signal);
         p.catch(() => undefined); // surfaced when awaited in order
+        if (cache)
+            background.push(addSpan(url, chunk.from, chunk.to, p));
         pending.push(p);
     };
     let first;
@@ -126,7 +267,7 @@ export async function relayAudio(url, rangeHeader, method, contentType, options 
         first = await firstResponse;
     }
     catch (error) {
-        abort.abort();
+        stopAll();
         throw new RelayError(502, `audio upstream unreachable: ${String(error)}`);
     }
     const contentRange = CONTENT_RANGE.exec(first.headers.get("content-range") ?? "");
@@ -134,7 +275,7 @@ export async function relayAudio(url, rangeHeader, method, contentType, options 
     if (!usable) {
         // 416, errors, an origin that ignores Range, or no total length:
         // stop the parallel work and answer with a single request.
-        abort.abort();
+        stopAll();
         if (first.status === 416 || !first.ok)
             return finish(first, method, contentType);
         await first.body?.cancel();
@@ -157,7 +298,7 @@ export async function relayAudio(url, rangeHeader, method, contentType, options 
     if (status === 206)
         headers.set("content-range", `bytes ${start}-${end}/${total}`);
     if (method === "HEAD") {
-        abort.abort();
+        stopAll();
         await first.body?.cancel();
         return new Response(null, { status, headers });
     }
@@ -172,19 +313,45 @@ export async function relayAudio(url, rangeHeader, method, contentType, options 
             break;
         }
         chunk.to = Math.min(chunk.to, end);
-        launch(chunk);
+        launch(chunk, true);
     }
+    // The seek window: the bytes just before a seek position, where the
+    // player's next probe is likely to land.
+    let windowUsed = 0;
+    const windowSize = useCache && start > 0 ? Math.min(options.seekWindow ?? 0, start) : 0;
+    if (windowSize > 0) {
+        const pieces = Math.max(1, options.seekWindowChunks ?? 4);
+        const step = Math.ceil(windowSize / pieces);
+        // Nearest the seek position first: that is where the next probe lands.
+        for (let to = start - 1; to >= start - windowSize; to -= step) {
+            const from = Math.max(to - step + 1, start - windowSize);
+            if (findSpan(url, from) && findSpan(url, to))
+                continue;
+            const p = fetchChunk({ from, to }, keep.signal);
+            background.push(addSpan(url, from, to, p));
+            windowUsed += 1;
+        }
+    }
+    // The first chunk feeds the player and the seek cache at once.
+    let firstBody = first.body;
+    if (firstBody) {
+        const [toPlayer, toCache] = firstBody.tee();
+        firstBody = toPlayer;
+        background.push(addSpan(url, initial[0].from, Math.min(initial[0].to, end), collect(toCache)));
+    }
+    if (background.length)
+        waitUntil?.(Promise.allSettled(background));
     // The first chunk is streamed to the player as it arrives, not buffered:
     // ExoPlayer seeks a FLAC without a seek table by binary search, opening
     // 6-8 ranges in a row and reading only a few KB of each, so each probe
     // must answer at the upstream's first byte.
-    let firstReader = first.body?.getReader();
+    let firstReader = firstBody?.getReader();
     // Plan the rest of the range now that its end is known.
     const rest = [];
     const lastInitial = initial[initial.length - 1];
     let next = lastInitial.to + 1;
     const used = initial.length;
-    for (const size of planChunks(end - next + 1, (lastInitial.to - lastInitial.from + 1) * 2, options.maxSubrequests - used)) {
+    for (const size of planChunks(end - next + 1, (lastInitial.to - lastInitial.from + 1) * 2, options.maxSubrequests - used - windowUsed)) {
         rest.push({ from: next, to: next + size - 1 });
         next += size;
     }
@@ -235,23 +402,24 @@ export async function relayAudio(url, rangeHeader, method, contentType, options 
                 }
             }
             catch (error) {
-                abort.abort();
+                stopAll();
                 controller.error(error);
             }
         },
         cancel() {
+            // The cache-filling requests (first chunks, seek window) keep going.
             abort.abort();
             firstReader?.cancel().catch(() => undefined);
         },
     });
     return new Response(withLength(body, length), { status, headers });
-    async function fetchChunk({ from, to }) {
+    async function fetchChunk({ from, to }, signal) {
         let lastError;
         for (let attempt = 0; attempt <= options.retries; attempt += 1) {
-            if (abort.signal.aborted)
+            if (signal.aborted)
                 throw new RelayError(499, "client went away");
             try {
-                const res = await get(`bytes=${from}-${to}`);
+                const res = await get(`bytes=${from}-${to}`, signal);
                 if (res.status === 416) {
                     await res.body?.cancel();
                     return new Uint8Array(0); // chunk starts past the end of the file

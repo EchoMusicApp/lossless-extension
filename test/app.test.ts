@@ -36,7 +36,8 @@ test('monochrome streams are relayed through /play with Range passthrough', asyn
   const realFetch = globalThis.fetch;
   let seen: { url: string; range: string | null; cf: unknown } | undefined;
   globalThis.fetch = (async (input: RequestInfo | URL, init?: RequestInit & { cf?: unknown }) => {
-    seen = { url: String(input), range: new Headers(init?.headers).get('range'), cf: init?.cf };
+    // The first upstream request is the player's own range; later ones fill the seek cache.
+    seen ??= { url: String(input), range: new Headers(init?.headers).get('range'), cf: init?.cf };
     return new Response('abcd', {
       status: 206,
       headers: { 'content-type': 'application/octet-stream', 'content-range': 'bytes 10-13/100', 'content-length': '4' },

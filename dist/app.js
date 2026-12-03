@@ -7,6 +7,9 @@ import { AppError, badRequest, notFound } from "./errors.js";
 import { normalizeTrack, streamResponse, upstreamIdFromPublicId, } from "./normalize.js";
 import { createProvider, createSourceProvider } from "./providers/index.js";
 import { relayAudio, RelayError, DEFAULT_RELAY_OPTIONS } from "./relay.js";
+// The waitUntil of the request being handled, for handlers that start
+// background work (the relay keeps filling its seek cache after a cancel).
+const backgroundFor = new WeakMap();
 const manifests = {
     root: { id: "com.echomusic.lossless", name: "Lossless", version: "1.0.0" },
     qobuzdl: {
@@ -212,7 +215,7 @@ export function createApp(env) {
                 throw notFound("track not available");
             const format = (stream.format ?? stream.container ?? "").toLowerCase();
             try {
-                return await relayAudio(stream.url, request.headers.get("range"), request.method, AUDIO_TYPES[format] ?? "application/octet-stream", relayOptions);
+                return await relayAudio(stream.url, request.headers.get("range"), request.method, AUDIO_TYPES[format] ?? "application/octet-stream", relayOptions, backgroundFor.get(request));
             }
             catch (error) {
                 if (error instanceof RelayError)
@@ -235,7 +238,9 @@ export function createApp(env) {
     registerAddon("/e", createSourceProvider(config, "eljohnzc"), manifests.eljohnzc);
     registerAddon("/f", createSourceProvider(config, "instable"), manifests.instable);
     return {
-        async fetch(request) {
+        async fetch(request, waitUntil) {
+            if (waitUntil)
+                backgroundFor.set(request, waitUntil);
             try {
                 if (request.method !== "GET" && request.method !== "HEAD")
                     return respond(405, { error: "method not allowed" });

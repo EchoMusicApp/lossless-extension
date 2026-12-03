@@ -1,6 +1,6 @@
 import test from 'node:test';
 import assert from 'node:assert/strict';
-import { relayAudio, planChunks, parseRange, type RelayOptions } from '../src/relay.js';
+import { relayAudio, planChunks, parseRange, resetRelayCache, type RelayOptions } from '../src/relay.js';
 
 const FILE = new Uint8Array(3_000_123).map((_, i) => (i * 31 + 7) % 251);
 const OPTS: RelayOptions = { parallel: 6, maxSubrequests: 45, firstChunk: 64 * 1024, retries: 1 };
@@ -45,6 +45,8 @@ async function withOrigin<T>(o: ReturnType<typeof origin>, fn: () => Promise<T>)
 }
 
 const bytes = async (res: Response) => new Uint8Array(await res.arrayBuffer());
+
+test.beforeEach(() => resetRelayCache());
 
 test('open-ended range is reassembled byte-exact, in parallel, within budget', async () => {
   const o = origin();
@@ -205,4 +207,79 @@ test('first chunk streams before it has fully arrived (fast seek probes)', async
   } finally {
     globalThis.fetch = real;
   }
+});
+
+/** Reads `n` bytes of a response, then hangs up, like an ExoPlayer seek probe. */
+async function probe(res: Response, n: number): Promise<Uint8Array> {
+  const reader = res.body!.getReader();
+  const parts: number[] = [];
+  while (parts.length < n) {
+    const { done, value } = await reader.read();
+    if (done) break;
+    parts.push(...value.subarray(0, n - parts.length));
+  }
+  await reader.cancel();
+  return Uint8Array.from(parts);
+}
+
+test('seek probes near an earlier one are answered from the seek cache', async () => {
+  const o = origin({ delayMs: 20 });
+  const opts: RelayOptions = { ...OPTS, seekWindow: 512 * 1024, seekWindowChunks: 4 };
+  const background: Array<Promise<unknown>> = [];
+  const keep = (p: Promise<unknown>) => void background.push(p);
+  await withOrigin(o, async () => {
+    // First probe: goes upstream, and keeps fetching around it after the hang-up.
+    const first = await relayAudio('https://x.test/f', 'bytes=1500000-', 'GET', 'audio/flac', opts, keep);
+    assert.deepEqual(await probe(first, 8192), FILE.slice(1500000, 1508192));
+    await Promise.all(background);
+    const callsAfterFirst = o.stats.calls;
+    assert.ok(o.stats.ranges.includes('bytes=1368928-1499999'), 'window before the seek was fetched');
+
+    // Later probes inside the cached bytes (behind and ahead): no upstream request.
+    for (const start of [1200000, 1450000, 1600000, 1500100]) {
+      const res = await relayAudio('https://x.test/f', `bytes=${start}-`, 'GET', 'audio/flac', opts, keep);
+      assert.equal(res.status, 206);
+      assert.equal(res.headers.get('content-range'), `bytes ${start}-${FILE.length - 1}/${FILE.length}`);
+      assert.deepEqual(await probe(res, 8192), FILE.slice(start, start + 8192));
+    }
+    assert.equal(o.stats.calls, callsAfterFirst);
+
+    // Reading on through and past the cached bytes stays byte-exact to the end;
+    // the gap before the window goes upstream.
+    const full = await relayAudio('https://x.test/f', 'bytes=900000-', 'GET', 'audio/flac', opts, keep);
+    assert.deepEqual(await bytes(full), FILE.slice(900000));
+    assert.ok(o.stats.calls > callsAfterFirst);
+  });
+});
+
+test('a bounded range inside the seek cache is served exactly', async () => {
+  const o = origin();
+  const opts: RelayOptions = { ...OPTS, seekWindow: 256 * 1024 };
+  const background: Array<Promise<unknown>> = [];
+  await withOrigin(o, async () => {
+    const first = await relayAudio('https://x.test/f', 'bytes=1000000-', 'GET', 'audio/flac', opts, (p) => void background.push(p));
+    await probe(first, 100);
+    await Promise.all(background);
+    const res = await relayAudio('https://x.test/f', 'bytes=900000-1100000', 'GET', 'audio/flac', opts);
+    assert.equal(res.headers.get('content-length'), '200001');
+    assert.deepEqual(await bytes(res), FILE.slice(900000, 1100001));
+  });
+});
+
+test('a read that starts in the seek cache continues upstream where it ends', async () => {
+  const o = origin();
+  const opts: RelayOptions = { ...OPTS, firstChunk: 8 * 1024, seekWindow: 256 * 1024 };
+  const background: Array<Promise<unknown>> = [];
+  await withOrigin(o, async () => {
+    const first = await relayAudio('https://x.test/f', 'bytes=1500000-', 'GET', 'audio/flac', opts, (p) => void background.push(p));
+    await probe(first, 100);
+    await Promise.all(background);
+    const calls = o.stats.calls;
+    // Cached: the window (1237856-1499999) and the first chunks (to ~1.88 MB).
+    const res = await relayAudio('https://x.test/f', 'bytes=1300000-', 'GET', 'audio/flac', opts);
+    assert.equal(res.headers.get('content-length'), String(FILE.length - 1300000));
+    assert.deepEqual(await bytes(res), FILE.slice(1300000));
+    assert.ok(o.stats.calls > calls, 'the part after the cached bytes was fetched');
+    assert.ok(o.stats.ranges.slice(calls).every((r) => Number(/bytes=(\d+)/.exec(r)![1]) >= 1876000));
+  });
 });

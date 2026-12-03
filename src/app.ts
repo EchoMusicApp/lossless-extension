@@ -23,9 +23,16 @@ interface Route {
   handler: Handler;
 }
 
+/** Keeps background work alive after the response (Workers' ctx.waitUntil). */
+export type WaitUntil = (promise: Promise<unknown>) => void;
+
 export interface App {
-  fetch(request: Request): Promise<Response>;
+  fetch(request: Request, waitUntil?: WaitUntil): Promise<Response>;
 }
+
+// The waitUntil of the request being handled, for handlers that start
+// background work (the relay keeps filling its seek cache after a cancel).
+const backgroundFor = new WeakMap<Request, WaitUntil>();
 
 const manifests = {
   root: { id: "com.echomusic.lossless", name: "Lossless", version: "1.0.0" },
@@ -264,6 +271,7 @@ export function createApp(env: Env): App {
           request.method,
           AUDIO_TYPES[format] ?? "application/octet-stream",
           relayOptions,
+          backgroundFor.get(request),
         );
       } catch (error) {
         if (error instanceof RelayError)
@@ -291,7 +299,8 @@ export function createApp(env: Env): App {
   registerAddon("/f", createSourceProvider(config, "instable"), manifests.instable);
 
   return {
-    async fetch(request: Request): Promise<Response> {
+    async fetch(request: Request, waitUntil?: WaitUntil): Promise<Response> {
+      if (waitUntil) backgroundFor.set(request, waitUntil);
       try {
         if (request.method !== "GET" && request.method !== "HEAD")
           return respond(405, { error: "method not allowed" });
