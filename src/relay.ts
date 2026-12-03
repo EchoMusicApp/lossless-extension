@@ -23,7 +23,7 @@ export interface RelayOptions {
 export const DEFAULT_RELAY_OPTIONS: RelayOptions = {
   parallel: 6,
   maxSubrequests: 45,
-  firstChunk: 256 * 1024,
+  firstChunk: 64 * 1024,
   retries: 2,
 };
 
@@ -77,9 +77,16 @@ export function planChunks(length: number, first: number, budget: number): numbe
 
 const CONTENT_RANGE = /^bytes (\d+)-(\d+)\/(\d+|\*)$/i;
 
+interface Chunk {
+  from: number;
+  to: number;
+}
+
 /**
- * Relays `url` for a client request with the given Range header. Resolves
- * once the first chunk's headers are known; the body then streams.
+ * Relays `url` for a client request with the given Range header. All
+ * `parallel` connections start at once: the first chunks are small so the
+ * player gets audio quickly, and later chunks grow to amortise per-request
+ * latency. Resolves once the first chunk's headers arrive; the body streams.
  */
 export async function relayAudio(
   url: string,
@@ -91,49 +98,63 @@ export async function relayAudio(
   const parsed = parseRange(rangeHeader);
   const abort = new AbortController();
   const baseHeaders: HeadersInit = { accept: "*/*" };
+  const get = (range?: string) =>
+    fetch(url, { headers: range ? { ...baseHeaders, range } : baseHeaders, signal: abort.signal });
 
   // Ranges we don't split go straight through as one request.
-  if (parsed === "passthrough") {
-    const upstream = await fetch(url, {
-      headers: { ...baseHeaders, range: rangeHeader! },
-      signal: abort.signal,
-    });
-    return finish(upstream, method, contentType);
-  }
+  if (parsed === "passthrough") return finish(await get(rangeHeader!), method, contentType);
 
   const start = parsed?.start ?? 0;
   const wantedEnd = parsed?.end;
-  const firstSize = method === "HEAD" ? 1 : options.firstChunk;
-  const firstEnd = wantedEnd === undefined ? start + firstSize - 1 : Math.min(wantedEnd, start + firstSize - 1);
 
-  const first = await fetch(url, {
-    headers: { ...baseHeaders, range: `bytes=${start}-${firstEnd}` },
-    signal: abort.signal,
-  });
-  if (first.status === 416) return finish(first, method, contentType);
-  if (!first.ok) {
-    await first.body?.cancel();
-    throw new RelayError(first.status === 404 ? 404 : 502, "audio upstream unavailable");
+  // Initial chunks: first, 2x, 4x, 8x, 16x, 16x of `firstChunk`, launched
+  // together before the file size is known (chunks past the end come back
+  // 416 and count as empty).
+  const initial: Chunk[] = [];
+  let cursor = start;
+  const initialCount = method === "HEAD" ? 1 : options.parallel;
+  for (let i = 0; i < initialCount; i += 1) {
+    if (wantedEnd !== undefined && cursor > wantedEnd) break;
+    const size = method === "HEAD" ? 1 : options.firstChunk * 2 ** Math.min(i, options.parallel - 2);
+    const to = wantedEnd === undefined ? cursor + size - 1 : Math.min(cursor + size - 1, wantedEnd);
+    initial.push({ from: cursor, to });
+    cursor = to + 1;
   }
-  // Origin ignored the Range header and sent the whole file: pass it on.
-  if (first.status !== 206) return finish(first, method, contentType, rangeHeader ? undefined : 200);
 
+  const firstResponse = get(`bytes=${initial[0]!.from}-${initial[0]!.to}`);
+  const pending: Array<Promise<Uint8Array>> = [];
+  const launch = (chunk: Chunk) => {
+    const p = fetchChunk(chunk);
+    p.catch(() => undefined); // surfaced when awaited in order
+    pending.push(p);
+  };
+  for (const chunk of initial.slice(1)) launch(chunk);
+
+  let first: Response;
+  try {
+    first = await firstResponse;
+  } catch (error) {
+    abort.abort();
+    throw new RelayError(502, `audio upstream unreachable: ${String(error)}`);
+  }
   const contentRange = CONTENT_RANGE.exec(first.headers.get("content-range") ?? "");
-  if (!contentRange || contentRange[3] === "*" || Number(contentRange[1]) !== start) {
-    // No usable total length: fall back to a single passthrough request.
+  const usable =
+    first.status === 206 && contentRange && contentRange[3] !== "*" && Number(contentRange[1]) === start;
+  if (!usable) {
+    // 416, errors, an origin that ignores Range, or no total length:
+    // stop the parallel work and answer with a single request.
+    abort.abort();
+    if (first.status === 416 || !first.ok) return finish(first, method, contentType);
     await first.body?.cancel();
-    const upstream = await fetch(url, {
+    const retry = await fetch(url, {
       headers: rangeHeader ? { ...baseHeaders, range: rangeHeader } : baseHeaders,
-      signal: abort.signal,
     });
-    return finish(upstream, method, contentType);
+    return finish(retry, method, contentType);
   }
 
-  const total = Number(contentRange[3]);
-  const gotEnd = Number(contentRange[2]);
+  const total = Number(contentRange![3]);
   const end = Math.min(wantedEnd ?? total - 1, total - 1);
   const length = end - start + 1;
-
   const headers = new Headers({
     "content-type": contentType,
     "content-length": String(length),
@@ -144,73 +165,45 @@ export async function relayAudio(
   if (status === 206) headers.set("content-range", `bytes ${start}-${end}/${total}`);
 
   if (method === "HEAD") {
+    abort.abort();
     await first.body?.cancel();
     return new Response(null, { status, headers });
   }
 
-  // Plan the chunks after the first one and start the parallel window now,
-  // so later chunks download while the first one is still arriving.
-  const offsets: Array<[number, number]> = [];
-  let cursor = gotEnd + 1;
-  for (const size of planChunks(end - gotEnd, options.firstChunk * 2, options.maxSubrequests - 1)) {
-    offsets.push([cursor, cursor + size - 1]);
-    cursor += size;
+  // The first chunk joins the front of the queue.
+  const firstBytes = first.arrayBuffer().then((b) => new Uint8Array(b));
+  firstBytes.catch(() => undefined);
+  pending.unshift(firstBytes);
+
+  // Plan the rest of the range now that its end is known.
+  const rest: Chunk[] = [];
+  const lastInitial = initial[initial.length - 1]!;
+  let next = lastInitial.to + 1;
+  const used = initial.length;
+  for (const size of planChunks(end - next + 1, (lastInitial.to - lastInitial.from + 1) * 2, options.maxSubrequests - used)) {
+    rest.push({ from: next, to: next + size - 1 });
+    next += size;
   }
-
-  const fetchChunk = async ([from, to]: [number, number]): Promise<Uint8Array> => {
-    let lastError: unknown;
-    for (let attempt = 0; attempt <= options.retries; attempt += 1) {
-      if (abort.signal.aborted) throw new RelayError(499, "client went away");
-      try {
-        const res = await fetch(url, {
-          headers: { ...baseHeaders, range: `bytes=${from}-${to}` },
-          signal: abort.signal,
-        });
-        const body = new Uint8Array(await res.arrayBuffer());
-        if (res.status === 206 && body.byteLength === to - from + 1) return body;
-        lastError = new RelayError(502, `chunk ${from}-${to}: HTTP ${res.status}, ${body.byteLength} bytes`);
-      } catch (error) {
-        lastError = error;
-      }
-    }
-    throw lastError;
-  };
-
-  // A window of in-flight chunk promises, in file order. The first chunk's
-  // connection is still open, so the window starts one smaller.
-  const pending: Array<Promise<Uint8Array>> = [];
   let launched = 0;
-  const fill = (limit: number) => {
-    while (pending.length < limit && launched < offsets.length) {
-      const p = fetchChunk(offsets[launched]!);
-      p.catch(() => undefined); // handled when awaited in order
-      pending.push(p);
-      launched += 1;
-    }
+  const fill = () => {
+    while (pending.length < options.parallel && launched < rest.length) launch(rest[launched++]!);
   };
-  fill(options.parallel - 1);
 
-  let firstBody: ReadableStreamDefaultReader<Uint8Array> | undefined = first.body?.getReader();
+  let sent = 0;
   const body = new ReadableStream<Uint8Array>({
     async pull(controller) {
       try {
-        if (firstBody) {
-          const { done, value } = await firstBody.read();
-          if (!done) {
-            controller.enqueue(value);
-            return;
-          }
-          firstBody = undefined;
-          fill(options.parallel);
-        }
-        const next = pending.shift();
-        if (!next) {
+        const nextChunk = pending.shift();
+        if (!nextChunk) {
+          if (sent !== length) throw new RelayError(502, `relay sent ${sent} of ${length} bytes`);
           controller.close();
           return;
         }
-        const bytes = await next;
-        fill(options.parallel);
-        controller.enqueue(bytes);
+        let bytes = await nextChunk;
+        fill();
+        if (sent + bytes.byteLength > length) bytes = bytes.subarray(0, length - sent);
+        sent += bytes.byteLength;
+        if (bytes.byteLength) controller.enqueue(bytes);
       } catch (error) {
         abort.abort();
         controller.error(error);
@@ -218,11 +211,39 @@ export async function relayAudio(
     },
     cancel() {
       abort.abort();
-      firstBody?.cancel().catch(() => undefined);
     },
   });
-
   return new Response(body, { status, headers });
+
+  async function fetchChunk({ from, to }: Chunk): Promise<Uint8Array> {
+    let lastError: unknown;
+    for (let attempt = 0; attempt <= options.retries; attempt += 1) {
+      if (abort.signal.aborted) throw new RelayError(499, "client went away");
+      try {
+        const res = await get(`bytes=${from}-${to}`);
+        if (res.status === 416) {
+          await res.body?.cancel();
+          return new Uint8Array(0); // chunk starts past the end of the file
+        }
+        const bytes = new Uint8Array(await res.arrayBuffer());
+        const cr = CONTENT_RANGE.exec(res.headers.get("content-range") ?? "");
+        const crEnd = cr ? Number(cr[2]) : -1;
+        const fileEnd = cr && cr[3] !== "*" ? Number(cr[3]) - 1 : -1;
+        if (
+          res.status === 206 &&
+          cr &&
+          Number(cr[1]) === from &&
+          bytes.byteLength === crEnd - from + 1 &&
+          (crEnd === to || crEnd === fileEnd)
+        )
+          return bytes;
+        lastError = new RelayError(502, `chunk ${from}-${to}: HTTP ${res.status}, ${bytes.byteLength} bytes`);
+      } catch (error) {
+        lastError = error;
+      }
+    }
+    throw lastError;
+  }
 }
 
 /** Single-request response: 416 and passthrough cases. */

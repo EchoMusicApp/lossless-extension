@@ -116,3 +116,17 @@ test('chunk planning stays within the subrequest budget', () => {
   assert.equal(parseRange('bytes=0-1,5-9'), 'passthrough');
   assert.equal(parseRange(null), null);
 });
+
+test('range near the end of the file: initial chunks past EOF are skipped', async () => {
+  const o = origin();
+  await withOrigin(o, async () => {
+    const from = FILE.length - 10;
+    const r = await relayAudio('https://x.test/f', `bytes=${from}-`, 'GET', 'audio/flac', OPTS);
+    assert.equal(r.status, 206);
+    assert.equal(r.headers.get('content-range'), `bytes ${from}-${FILE.length - 1}/${FILE.length}`);
+    assert.deepEqual(await bytes(r), FILE.slice(from));
+    const mid = 100_000;
+    const r2 = await relayAudio('https://x.test/f', `bytes=${mid}-`, 'GET', 'audio/flac', OPTS);
+    assert.deepEqual(await bytes(r2), FILE.slice(mid));
+  });
+});
