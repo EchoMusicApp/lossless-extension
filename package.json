@@ -9,7 +9,7 @@
     "url": "https://github.com/EchoMusicApp/lossless-extension.git"
   },
   "engines": {
-    "node": ">=20"
+    "node": ">=22.12"
   },
   "scripts": {
     "build": "tsc -p tsconfig.json",

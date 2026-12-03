@@ -91,7 +91,7 @@ Each route exposes standard addon endpoints:
 
 ## Local Development
 
-Requires Node.js 20 or higher. The request logic lives in `src/app.ts` (Web-standard `Request`/`Response`); `src/worker.ts` is the Cloudflare entry and `src/server.ts` the Node/Vercel adapter.
+Requires Node.js 22.12 or higher (the minimum Wrangler 4 supports). The request logic lives in `src/app.ts` (Web-standard `Request`/`Response`); `src/worker.ts` is the Cloudflare entry and `src/server.ts` the Node/Vercel adapter.
 
 ```bash
 # Install dependencies
@@ -121,9 +121,19 @@ curl "http://localhost:3000/search?q=kind+of+blue&quality=LOSSLESS"
 curl -i "http://localhost:3000/stream/<track_id>?quality=LOSSLESS"
 ```
 
+With `npm run dev:cf`, Wrangler serves on port 8787 instead:
+
+```bash
+curl http://localhost:8787/manifest.json
+curl "http://localhost:8787/search?q=kind+of+blue&quality=LOSSLESS"
+curl -i "http://localhost:8787/stream/<track_id>?quality=LOSSLESS"
+```
+
+Behind a TLS proxy on Node (Vercel sets this automatically), set `TRUST_PROXY=1` or `PUBLIC_BASE_URL=https://your-host` so relay URLs come back as `https://`.
+
 ## Legal & Disclaimer
 
-- **No Media Stored:** This server operates strictly as a real-time metadata resolver and stream redirector. No audio files or streams are cached, downloaded, or stored on this server.
+- **No Media Stored:** This server operates as a real-time metadata resolver and stream relay. It keeps no audio on disk. For hosts listed in `STREAM_PROXY_HOSTS` (default `tracks.monochrome.st`), audio is relayed and may be held temporarily in the Cloudflare edge cache (`STREAM_CACHE_TTL_SECONDS`, default 24 h). Set `STREAM_PROXY_HOSTS=""` to turn relaying off.
 - **Host Responsibility:** Users deploying and hosting this software are solely responsible for compliance with applicable local laws, regulations, and third-party terms of service.
 - **Availability:** This project is maintained on a best-effort community basis. Upstream provider endpoints may change or go offline without notice; fixes are developed to restore streaming as quickly as possible.
 - **Disclaimer:** This is an independent, community-driven project not affiliated with, endorsed by, or sponsored by Qobuz, Deezer, JioSaavn, or any upstream service providers.

@@ -66,3 +66,26 @@ test('relay is off when STREAM_PROXY_HOSTS is empty and rejects bad ids', async 
   assert.equal((await direct.fetch(new Request(`https://example.test/c/play/${id}`))).status, 404);
   assert.equal((await call('/c/play/qobuz_bogusbogusbogus_aaaaaaaaaaaaaaaa')).status, 404);
 });
+
+test('relay passes through 416 with Content-Range', async () => {
+  const { publicId } = await import('../src/normalize.js');
+  const id = publicId({ upstreamId: '77', title: 't' }, 'test-secret');
+  const realFetch = globalThis.fetch;
+  globalThis.fetch = (async () => new Response(null, { status: 416, headers: { 'content-range': 'bytes */100' } })) as typeof fetch;
+  try {
+    const res = await call(`/c/play/${id}`, { headers: { range: 'bytes=100-' } });
+    assert.equal(res.status, 416);
+    assert.equal(res.headers.get('content-range'), 'bytes */100');
+  } finally {
+    globalThis.fetch = realFetch;
+  }
+});
+
+test('PUBLIC_BASE_URL sets the relay origin', async () => {
+  const { publicId } = await import('../src/normalize.js');
+  const pub = createApp({ QOBUZ_PROVIDER: 'stub', QOBUZ_ID_SECRET: 'test-secret', PUBLIC_BASE_URL: 'https://addon.example.com/ignored' });
+  const id = publicId({ upstreamId: '42', title: 't' }, 'test-secret');
+  const body = await (await pub.fetch(new Request(`http://internal:3000/c/stream/${id}`))).json() as { url: string };
+  assert.equal(body.url, `https://addon.example.com/c/play/${id}?quality=lossless`);
+  assert.throws(() => loadConfig({ PUBLIC_BASE_URL: 'not a url' }));
+});

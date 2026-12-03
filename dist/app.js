@@ -189,7 +189,7 @@ export function createApp(env) {
             if (!isProxied(stream))
                 return respond(200, stream);
             // Point the player at our relay instead of the slow upstream host.
-            const play = new URL(`${prefix}/play/${encodeURIComponent(id)}`, request.url);
+            const play = new URL(`${prefix}/play/${encodeURIComponent(id)}`, config.publicBaseUrl ?? request.url);
             play.searchParams.set("quality", quality.toLowerCase());
             if (params.has("atmos"))
                 play.searchParams.set("atmos", atmos);
@@ -220,6 +220,16 @@ export function createApp(env) {
                 },
             };
             const upstream = await fetch(stream.url, init);
+            if (upstream.status === 416) {
+                // Unsatisfiable range: pass it through so the player can tell it
+                // apart from an upstream failure (RFC 9110 §15.5.17).
+                await upstream.body?.cancel();
+                const unsatisfied = new Headers({ "accept-ranges": "bytes" });
+                const contentRange = upstream.headers.get("content-range");
+                if (contentRange)
+                    unsatisfied.set("content-range", contentRange);
+                return new Response(null, { status: 416, headers: unsatisfied });
+            }
             if (!upstream.ok || !upstream.body) {
                 await upstream.body?.cancel();
                 throw new AppError(upstream.status === 404 ? 404 : 502, "audio upstream unavailable");

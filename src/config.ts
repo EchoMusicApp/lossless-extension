@@ -19,6 +19,8 @@ export interface Config {
   streamProxyHosts: string[];
   /** Edge cache lifetime for relayed audio, in seconds. */
   streamCacheTtlSeconds: number;
+  /** Public origin used to build relay URLs, e.g. https://addon.example.com. */
+  publicBaseUrl?: string;
 }
 
 /** Environment variables: `process.env` on Node, the `env` binding on Workers. */
@@ -30,6 +32,19 @@ const positiveInt = (env: Env, name: string, fallback: number): number => {
     throw new Error(`${name} must be a positive integer`);
   return value;
 };
+
+function publicBaseUrl(value?: string): string | undefined {
+  if (!value?.trim()) return undefined;
+  let url: URL;
+  try {
+    url = new URL(value.trim());
+  } catch {
+    throw new Error("PUBLIC_BASE_URL must be an absolute URL");
+  }
+  if (url.protocol !== "https:" && url.protocol !== "http:")
+    throw new Error("PUBLIC_BASE_URL must be an http(s) URL");
+  return url.origin;
+}
 
 export function loadConfig(env: Env = {}): Config {
   const provider = (env.QOBUZ_PROVIDER ?? "multi").toLowerCase();
@@ -89,5 +104,6 @@ export function loadConfig(env: Env = {}): Config {
       .map((host) => host.trim().toLowerCase())
       .filter(Boolean),
     streamCacheTtlSeconds: positiveInt(env, "STREAM_CACHE_TTL_SECONDS", 86400),
+    publicBaseUrl: publicBaseUrl(env.PUBLIC_BASE_URL),
   };
 }
