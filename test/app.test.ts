@@ -106,3 +106,23 @@ test('backend 4xx on search becomes 502, favicon is 204', async () => {
   }
   assert.equal((await call('/favicon.ico')).status, 204);
 });
+
+test('the relay helper endpoint needs the key and a relayed host', async () => {
+  const realFetch = globalThis.fetch;
+  let upstream = 0;
+  globalThis.fetch = (async () => {
+    upstream += 1;
+    return new Response('x', { status: 206, headers: { 'content-range': 'bytes 0-0/1' } });
+  }) as typeof fetch;
+  try {
+    const res = await call('/_relay/chunk?u=https%3A%2F%2Ftracks.monochrome.st%2Ftrack%2F1&from=0&to=0');
+    assert.equal(res.status, 404);
+    const wrong = await call('/_relay/chunk?u=https%3A%2F%2Ftracks.monochrome.st%2Ftrack%2F1&from=0&to=0', {
+      headers: { 'x-relay-key': 'guess' },
+    });
+    assert.equal(wrong.status, 404);
+    assert.equal(upstream, 0);
+  } finally {
+    globalThis.fetch = realFetch;
+  }
+});

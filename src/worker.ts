@@ -1,6 +1,6 @@
 // Cloudflare Workers entrypoint.
 // Config comes from wrangler.toml [vars] and secrets (`wrangler secret put`).
-import { createApp, type App } from "./app.js";
+import { createApp, type App, type SelfBinding } from "./app.js";
 import type { Env } from "./config.js";
 
 // One app per isolate; rebuilt only if the env object changes (e.g. new deploy).
@@ -11,7 +11,7 @@ export default {
     let app = apps.get(env);
     if (!app) {
       try {
-        app = createApp(env);
+        app = createApp(env, { self: (env as unknown as { SELF?: SelfBinding }).SELF });
       } catch (error) {
         console.error(
           JSON.stringify({

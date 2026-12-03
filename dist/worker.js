@@ -8,7 +8,7 @@ export default {
         let app = apps.get(env);
         if (!app) {
             try {
-                app = createApp(env);
+                app = createApp(env, { self: env.SELF });
             }
             catch (error) {
                 console.error(JSON.stringify({

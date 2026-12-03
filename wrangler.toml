@@ -12,6 +12,12 @@ workers_dev = true
 [observability]
 enabled = true
 
+# The relay fetches big parts of a file through other invocations of this
+# same worker, each with its own six upstream connections (STREAM_HELPERS).
+[[services]]
+binding = "SELF"
+service = "lossless-extension"
+
 # Non-secret overrides (all optional - defaults live in src/config.ts).
 # [vars]
 # QOBUZ_PROVIDER = "multi"

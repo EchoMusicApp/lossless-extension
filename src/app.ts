@@ -10,7 +10,7 @@ import {
   upstreamIdFromPublicId,
 } from "./normalize.js";
 import { createProvider, createSourceProvider } from "./providers/index.js";
-import { relayAudio, RelayError, type RelayOptions, DEFAULT_RELAY_OPTIONS } from "./relay.js";
+import { relayAudio, relayChunk, RelayError, type RelayOptions, DEFAULT_RELAY_OPTIONS } from "./relay.js";
 import type { QobuzProvider, QobuzStream, Quality, PublicTrack } from "./types.js";
 
 type Handler = (
@@ -25,6 +25,11 @@ interface Route {
 
 /** Keeps background work alive after the response (Workers' ctx.waitUntil). */
 export type WaitUntil = (promise: Promise<unknown>) => void;
+
+/** A service binding to this same worker, used for relay helpers. */
+export interface SelfBinding {
+  fetch(request: Request): Promise<Response>;
+}
 
 export interface App {
   fetch(request: Request, waitUntil?: WaitUntil): Promise<Response>;
@@ -114,13 +119,31 @@ export function parseQuality(value?: string): Quality {
  * Build an app from an environment. On Workers the env comes from the `fetch`
  * handler (bindings/vars/secrets); on Node it is `process.env`.
  */
-export function createApp(env: Env): App {
+export function createApp(env: Env, bindings: { self?: SelfBinding } = {}): App {
   const config = loadConfig(env);
   const relayOptions: RelayOptions = {
     ...DEFAULT_RELAY_OPTIONS,
     parallel: config.streamParallel,
     maxSubrequests: config.streamMaxSubrequests,
   };
+  // Helper invocations: /_relay/chunk on this same worker, reached through the
+  // SELF binding and authorised with a key derived from the ID secret.
+  let relayKey: Promise<string> | undefined;
+  const helperKey = () =>
+    (relayKey ??= crypto.subtle
+      .digest("SHA-256", new TextEncoder().encode(`relay-helper:${config.idSecret}`))
+      .then((digest) => Array.from(new Uint8Array(digest), (b) => b.toString(16).padStart(2, "0")).join("")));
+  const self = bindings.self;
+  if (self && config.streamHelpers > 0) {
+    relayOptions.helpers = config.streamHelpers;
+    relayOptions.helper = async (url, from, to, signal) => {
+      const target = new URL("https://relay.internal/_relay/chunk");
+      target.searchParams.set("u", url);
+      target.searchParams.set("from", String(from));
+      target.searchParams.set("to", String(to));
+      return self.fetch(new Request(target, { headers: { "x-relay-key": await helperKey() }, signal }));
+    };
+  }
   const routes: Route[] = [];
   const get = (pattern: RegExp, handler: Handler): void => {
     routes.push({ pattern, handler });
@@ -280,6 +303,28 @@ export function createApp(env: Env): App {
       }
     });
   }
+
+  // Helper endpoint: relays one bounded chunk for another invocation of this
+  // worker. Only callers holding the key, and only for relayed hosts.
+  get(/^\/_relay\/chunk$/, async (params, _match, request) => {
+    if (request.headers.get("x-relay-key") !== (await helperKey())) throw notFound("not found");
+    const url = params.get("u") ?? "";
+    const from = Number(params.get("from"));
+    const to = Number(params.get("to"));
+    let host = "";
+    try {
+      host = new URL(url).protocol === "https:" ? new URL(url).hostname.toLowerCase() : "";
+    } catch {
+      host = "";
+    }
+    if (!config.streamProxyHosts.includes(host) || !Number.isSafeInteger(from) || !Number.isSafeInteger(to) || from < 0 || to < from)
+      throw notFound("not found");
+    try {
+      return await relayChunk(url, from, to, relayOptions);
+    } catch {
+      throw new AppError(502, "audio upstream unavailable");
+    }
+  });
 
   get(/^\/$/, async () => respond(200, homePage));
   get(/^\/health$/, async () => respond(200, { ok: true }));
