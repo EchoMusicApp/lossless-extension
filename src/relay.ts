@@ -177,12 +177,42 @@ function addSpan(url: string, from: number, to: number, data: Promise<Uint8Array
   return span.data;
 }
 
-/** Test hook: forget cached spans and file sizes. */
+// Where recent responses stopped, per URL. A request starting just after
+// one of these is the player carrying on (after a pause, or past what its
+// cache holds), not a seek probe, so it gets no seek window: fetching 1.5 MB
+// behind it would only take bandwidth from the song that is playing.
+const recentEnds = new Map<string, Array<{ pos: number; at: number }>>();
+const CONTINUATION_GAP = 512 * 1024;
+
+function noteEnd(url: string, pos: number): void {
+  const now = Date.now();
+  const ends = (recentEnds.get(url) ?? []).filter((end) => now - end.at < SPAN_TTL_MS).slice(-15);
+  ends.push({ pos, at: now });
+  if (!recentEnds.has(url) && recentEnds.size >= 200) recentEnds.delete(recentEnds.keys().next().value as string);
+  recentEnds.set(url, ends);
+}
+
+function isContinuation(url: string, start: number): boolean {
+  const now = Date.now();
+  return (recentEnds.get(url) ?? []).some(
+    // `pos` counts what the relay sent, which can run ahead of what the
+    // player read before hanging up: near it either side counts.
+    (end) => now - end.at < SPAN_TTL_MS && Math.abs(start - end.pos) <= CONTINUATION_GAP,
+  );
+}
+
+/** Test hook: forget cached spans, file sizes and recent responses. */
 export function resetRelayCache(): void {
   spans.length = 0;
   spanBytes = 0;
   knownSizes.clear();
+  recentEnds.clear();
 }
+
+// The upstream's first answer is awaited this long before one retry; then
+// the player gets 503 ("busy, try again") rather than a hard failure.
+const FIRST_BYTE_TIMEOUT_MS = 12_000;
+const BUSY = (status: number) => status === 429 || status === 503;
 
 async function collect(stream: ReadableStream<Uint8Array>): Promise<Uint8Array> {
   const parts: Uint8Array[] = [];
@@ -253,6 +283,7 @@ function fromCache(
       }
     },
     cancel() {
+      noteEnd(url, pos);
       tail?.cancel().catch(() => undefined);
     },
   });
@@ -338,7 +369,7 @@ async function relay(
     cursor = to + 1;
   }
 
-  const firstResponse = get(`bytes=${initial[0]!.from}-${initial[0]!.to}`, keep.signal);
+  const firstResponse = getFirst(`bytes=${initial[0]!.from}-${initial[0]!.to}`);
   const pending: Array<Promise<Uint8Array>> = [];
   const launch = (chunk: Chunk, cache = false) => {
     const p = fetchChunk(chunk, cache ? keep.signal : abort.signal);
@@ -352,7 +383,7 @@ async function relay(
     first = await firstResponse;
   } catch (error) {
     stopAll();
-    throw new RelayError(502, `audio upstream unreachable: ${String(error)}`);
+    throw new RelayError(503, `audio upstream did not answer: ${String(error)}`);
   }
   const contentRange = CONTENT_RANGE.exec(first.headers.get("content-range") ?? "");
   const usable =
@@ -405,7 +436,8 @@ async function relay(
   // The seek window: the bytes just before a seek position, where the
   // player's next probe is likely to land.
   let windowUsed = 0;
-  const windowSize = useCache && start > 0 ? Math.min(options.seekWindow ?? 0, start) : 0;
+  const windowSize =
+    useCache && start > 0 && !isContinuation(url, start) ? Math.min(options.seekWindow ?? 0, start) : 0;
   if (windowSize > 0) {
     const pieces = Math.max(1, options.seekWindowChunks ?? 4);
     const step = Math.ceil(windowSize / pieces);
@@ -472,6 +504,7 @@ async function relay(
           const nextChunk = pending.shift();
           if (!nextChunk) {
             if (sent !== length) throw new RelayError(502, `relay sent ${sent} of ${length} bytes`);
+            noteEnd(url, start + sent);
             controller.close();
             return;
           }
@@ -490,12 +523,40 @@ async function relay(
       }
     },
     cancel() {
+      noteEnd(url, start + sent);
       // The cache-filling requests (first chunks, seek window) keep going.
       abort.abort();
       firstReader?.cancel().catch(() => undefined);
     },
   });
   return new Response(withLength(body, length), { status, headers });
+
+  /**
+   * The first upstream request: its headers decide the response. Waits
+   * FIRST_BYTE_TIMEOUT_MS, retries once on a timeout, network error, 429 or
+   * 5xx, then gives up (the caller answers 503).
+   */
+  async function getFirst(range: string): Promise<Response> {
+    let last: Response | undefined;
+    for (let attempt = 0; attempt < 2; attempt += 1) {
+      const controller = new AbortController();
+      const onAbort = () => controller.abort();
+      keep.signal.addEventListener("abort", onAbort);
+      const timer = setTimeout(() => controller.abort(), FIRST_BYTE_TIMEOUT_MS);
+      try {
+        const res = await get(range, controller.signal);
+        if (res.status !== 429 && res.status < 500) return res;
+        await res.body?.cancel();
+        last = res;
+      } catch (error) {
+        if (keep.signal.aborted) throw error;
+        if (attempt === 1) throw error;
+      } finally {
+        clearTimeout(timer);
+      }
+    }
+    return last!;
+  }
 
   async function fetchChunk({ from, to }: Chunk, signal: AbortSignal): Promise<Uint8Array> {
     let lastError: unknown;
@@ -546,7 +607,10 @@ async function finish(
   }
   if (!upstream.ok) {
     await upstream.body?.cancel();
-    throw new RelayError(upstream.status === 404 ? 404 : 502, "audio upstream unavailable");
+    throw new RelayError(
+      upstream.status === 404 ? 404 : BUSY(upstream.status) || upstream.status >= 500 ? 503 : 502,
+      "audio upstream unavailable",
+    );
   }
   const headers = new Headers({
     "content-type": contentType,

@@ -1,6 +1,6 @@
 import test from 'node:test';
 import assert from 'node:assert/strict';
-import { relayAudio, planChunks, parseRange, resetRelayCache, type RelayOptions } from '../src/relay.js';
+import { relayAudio, planChunks, parseRange, resetRelayCache, RelayError, type RelayOptions } from '../src/relay.js';
 
 const FILE = new Uint8Array(3_000_123).map((_, i) => (i * 31 + 7) % 251);
 const OPTS: RelayOptions = { parallel: 6, maxSubrequests: 45, firstChunk: 64 * 1024, retries: 1 };
@@ -281,5 +281,62 @@ test('a read that starts in the seek cache continues upstream where it ends', as
     assert.deepEqual(await bytes(res), FILE.slice(1300000));
     assert.ok(o.stats.calls > calls, 'the part after the cached bytes was fetched');
     assert.ok(o.stats.ranges.slice(calls).every((r) => Number(/bytes=(\d+)/.exec(r)![1]) >= 1876000));
+  });
+});
+
+test('a busy upstream is retried once, then reported as 503', async () => {
+  let calls = 0;
+  const busy = (async () => {
+    calls += 1;
+    return new Response('slow down', { status: 429 });
+  }) as typeof fetch;
+  const real = globalThis.fetch;
+  globalThis.fetch = busy;
+  try {
+    await assert.rejects(relayAudio('https://x.test/f', 'bytes=0-', 'GET', 'audio/flac', OPTS), (error: unknown) => {
+      assert.ok(error instanceof RelayError);
+      assert.equal(error.status, 503);
+      return true;
+    });
+    assert.equal(calls, 2);
+  } finally {
+    globalThis.fetch = real;
+  }
+
+  // One busy answer, then a good one: the response goes through.
+  const o = origin();
+  let first = true;
+  globalThis.fetch = (async (input: RequestInfo | URL, init?: RequestInit) => {
+    if (first) {
+      first = false;
+      return new Response('busy', { status: 503 });
+    }
+    return o.fetchImpl(input, init);
+  }) as typeof fetch;
+  try {
+    const res = await relayAudio('https://x.test/f', 'bytes=0-99', 'GET', 'audio/flac', OPTS);
+    assert.deepEqual(await bytes(res), FILE.slice(0, 100));
+  } finally {
+    globalThis.fetch = real;
+  }
+});
+
+test('carrying on where a response stopped fetches no seek window', async () => {
+  const o = origin();
+  const opts: RelayOptions = { ...OPTS, firstChunk: 8 * 1024, seekWindow: 256 * 1024 };
+  await withOrigin(o, async () => {
+    const background: Array<Promise<unknown>> = [];
+    const keep = (p: Promise<unknown>) => void background.push(p);
+    const a = await relayAudio('https://x.test/f', 'bytes=1000000-', 'GET', 'audio/flac', opts, keep);
+    const got = await probe(a, 50_000); // the player read 50 kB, then paused
+    assert.equal(got.length, 50_000);
+    await Promise.all(background);
+    await new Promise((r) => setTimeout(r, 50));
+    const before = o.stats.ranges.length;
+    const b = await relayAudio('https://x.test/f', `bytes=${1450000}-`, 'GET', 'audio/flac', opts, keep);
+    assert.deepEqual(await probe(b, 1000), FILE.slice(1450000, 1451000));
+    await Promise.all(background);
+    const behind = o.stats.ranges.slice(before).filter((r) => Number(/bytes=(\d+)/.exec(r)![1]) < 1450000);
+    assert.deepEqual(behind, []);
   });
 });
