@@ -157,7 +157,6 @@ export async function relayAudio(
     p.catch(() => undefined); // surfaced when awaited in order
     pending.push(p);
   };
-  for (const chunk of initial.slice(1)) launch(chunk);
 
   let first: Response;
   try {
@@ -198,6 +197,20 @@ export async function relayAudio(
     abort.abort();
     await first.body?.cancel();
     return new Response(null, { status, headers });
+  }
+
+  // The other initial chunks start only once the first one has answered:
+  // started together, they compete with it at the upstream and a seek
+  // probe (which reads a few KB, then cancels) waits up to twice as long.
+  // Knowing the size now also drops chunks that would fall past the end.
+  for (let i = 1; i < initial.length; i += 1) {
+    const chunk = initial[i]!;
+    if (chunk.from > end) {
+      initial.length = i;
+      break;
+    }
+    chunk.to = Math.min(chunk.to, end);
+    launch(chunk);
   }
 
   // The first chunk is streamed to the player as it arrives, not buffered:
