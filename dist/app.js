@@ -40,6 +40,25 @@ const manifests = {
     },
 };
 const SEARCH_CACHE = "public, max-age=30, s-maxage=300, stale-while-revalidate=600";
+// Headers copied from the upstream audio response to the player.
+const RELAYED_HEADERS = [
+    "content-length",
+    "content-range",
+    "accept-ranges",
+    "etag",
+    "last-modified",
+];
+const AUDIO_TYPES = {
+    flac: "audio/flac",
+    mp3: "audio/mpeg",
+    mpeg: "audio/mpeg",
+    m4a: "audio/mp4",
+    mp4: "audio/mp4",
+    aac: "audio/aac",
+    ogg: "audio/ogg",
+    opus: "audio/ogg",
+    wav: "audio/wav",
+};
 function respond(status, body, headers = {}) {
     const isText = typeof body === "string";
     return new Response(isText ? body : JSON.stringify(body), {
@@ -72,6 +91,49 @@ export function createApp(env) {
     };
     function registerAddon(prefix, provider, manifest) {
         const searchCache = new TtlCache(config.cacheTtlMs);
+        // Resolved streams, so range requests during playback and seeking do not
+        // re-run the provider lookup.
+        const streamCache = new TtlCache(Math.min(config.cacheTtlMs, 5 * 60 * 1000), 500);
+        async function resolveStream(rawId, quality, atmos) {
+            let id;
+            try {
+                id = decodeURIComponent(rawId ?? "");
+            }
+            catch {
+                throw notFound("track not found");
+            }
+            if (!/^qobuz_[A-Za-z0-9_-]{10,120}$/.test(id))
+                throw notFound("track not found");
+            const key = `${id}\u0000${quality}\u0000${atmos}`;
+            const cached = streamCache.get(key);
+            if (cached)
+                return { id, stream: cached };
+            const upstreamId = upstreamIdFromPublicId(id, config.idSecret);
+            if (!upstreamId)
+                throw notFound("track not available");
+            const stream = await provider.getStream(upstreamId, quality, atmos);
+            if (!stream)
+                throw notFound("track not available");
+            let result;
+            try {
+                result = streamResponse(stream, quality);
+            }
+            catch {
+                throw notFound("track has no playable rendition");
+            }
+            streamCache.set(key, result);
+            return { id, stream: result };
+        }
+        const isProxied = (stream) => {
+            if (stream.manifest && stream.manifest !== "none")
+                return false;
+            try {
+                return config.streamProxyHosts.includes(new URL(stream.url).hostname.toLowerCase());
+            }
+            catch {
+                return false;
+            }
+        };
         get(new RegExp(`^${prefix}/manifest\\.json$`), async () => respond(200, {
             ...manifest,
             resources: ["search", "stream"],
@@ -120,32 +182,66 @@ export function createApp(env) {
                 throw error;
             }
         });
-        get(new RegExp(`^${prefix}/stream/([^/]+)$`), async (params, [rawId]) => {
+        get(new RegExp(`^${prefix}/stream/([^/]+)$`), async (params, [rawId], request) => {
             const quality = parseQuality(params.get("quality") ?? undefined);
             const atmos = params.get("atmos") ?? "auto";
-            let id;
-            try {
-                id = decodeURIComponent(rawId ?? "");
-            }
-            catch {
-                throw notFound("track not found");
-            }
-            if (!/^qobuz_[A-Za-z0-9_-]{10,120}$/.test(id))
-                throw notFound("track not found");
-            const upstreamId = upstreamIdFromPublicId(id, config.idSecret);
-            if (!upstreamId)
+            const { id, stream } = await resolveStream(rawId, quality, atmos);
+            if (!isProxied(stream))
+                return respond(200, stream);
+            // Point the player at our relay instead of the slow upstream host.
+            const play = new URL(`${prefix}/play/${encodeURIComponent(id)}`, request.url);
+            play.searchParams.set("quality", quality.toLowerCase());
+            if (params.has("atmos"))
+                play.searchParams.set("atmos", atmos);
+            return respond(200, { ...stream, url: play.toString() });
+        });
+        // Audio relay: streams the upstream file through Cloudflare's edge cache,
+        // passing Range through so seeking works. Only hosts listed in
+        // STREAM_PROXY_HOSTS are relayed, and only for signed track IDs.
+        get(new RegExp(`^${prefix}/play/([^/]+)$`), async (params, [rawId], request) => {
+            const quality = parseQuality(params.get("quality") ?? undefined);
+            const atmos = params.get("atmos") ?? "auto";
+            const { stream } = await resolveStream(rawId, quality, atmos);
+            if (!isProxied(stream))
                 throw notFound("track not available");
-            const stream = await provider.getStream(upstreamId, quality, atmos);
-            if (!stream)
-                throw notFound("track not available");
-            let result;
-            try {
-                result = streamResponse(stream, quality);
+            const headers = new Headers({ accept: "*/*" });
+            const range = request.headers.get("range");
+            if (range)
+                headers.set("range", range);
+            const init = {
+                headers,
+                redirect: "follow",
+                cf: {
+                    cacheEverything: true,
+                    cacheTtlByStatus: {
+                        "200-299": config.streamCacheTtlSeconds,
+                        "400-599": 0,
+                    },
+                },
+            };
+            const upstream = await fetch(stream.url, init);
+            if (!upstream.ok || !upstream.body) {
+                await upstream.body?.cancel();
+                throw new AppError(upstream.status === 404 ? 404 : 502, "audio upstream unavailable");
             }
-            catch {
-                throw notFound("track has no playable rendition");
+            const out = new Headers();
+            for (const name of RELAYED_HEADERS) {
+                const value = upstream.headers.get(name);
+                if (value)
+                    out.set(name, value);
             }
-            return respond(200, result);
+            if (!out.has("accept-ranges"))
+                out.set("accept-ranges", "bytes");
+            const format = (stream.format ?? stream.container ?? "").toLowerCase();
+            const upstreamType = upstream.headers.get("content-type") ?? "";
+            out.set("content-type", AUDIO_TYPES[format] ??
+                (upstreamType.startsWith("audio/") ? upstreamType : "application/octet-stream"));
+            out.set("cache-control", "public, max-age=3600");
+            if (request.method === "HEAD") {
+                await upstream.body.cancel();
+                return new Response(null, { status: upstream.status, headers: out });
+            }
+            return new Response(upstream.body, { status: upstream.status, headers: out });
         });
     }
     get(/^\/$/, async () => respond(200, homePage));
@@ -166,7 +262,7 @@ export function createApp(env) {
                 for (const route of routes) {
                     const match = route.pattern.exec(url.pathname);
                     if (match)
-                        return await route.handler(url.searchParams, match.slice(1));
+                        return await route.handler(url.searchParams, match.slice(1), request);
                 }
                 return respond(404, { error: "not found" });
             }

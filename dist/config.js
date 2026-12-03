@@ -38,5 +38,13 @@ export function loadConfig(env = {}) {
         eljohnzcBaseUrl: env.ELJOHNZC_BASE_URL ??
             "https://eljohnzc-addon.de.deplexo.com/4433c7caff7fd070309e",
         instableBaseUrl: env.INSTABLE_BASE_URL ?? "https://instable.arcod.xyz",
+        // tracks.monochrome.st serves FLAC with multi-second stalls and slow
+        // range requests, which makes playback stutter. Relaying it lets the
+        // Cloudflare edge cache the file. Set STREAM_PROXY_HOSTS="" to disable.
+        streamProxyHosts: (env.STREAM_PROXY_HOSTS ?? "tracks.monochrome.st")
+            .split(",")
+            .map((host) => host.trim().toLowerCase())
+            .filter(Boolean),
+        streamCacheTtlSeconds: positiveInt(env, "STREAM_CACHE_TTL_SECONDS", 86400),
     };
 }
