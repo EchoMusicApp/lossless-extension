@@ -1,8 +1,11 @@
 export class UpstreamError extends Error {
     status;
-    constructor(status, message) {
+    final;
+    /** `final`: the upstream answered with a non-retryable status (e.g. 401); retrying cannot help. */
+    constructor(status, message, final = false) {
         super(message);
         this.status = status;
+        this.final = final;
     }
 }
 /**

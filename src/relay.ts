@@ -94,6 +94,15 @@ interface Chunk {
   to: number;
 }
 
+// File sizes seen recently, per URL. Once the size is known, the parallel
+// chunks are planned inside the file, so a request that starts near the end
+// never sends Range requests past EOF (which the upstream answers with 416).
+const knownSizes = new Map<string, number>();
+function rememberSize(url: string, total: number): void {
+  if (knownSizes.size >= 500 && !knownSizes.has(url)) knownSizes.delete(knownSizes.keys().next().value as string);
+  knownSizes.set(url, total);
+}
+
 /**
  * Relays `url` for a client request with the given Range header. All
  * `parallel` connections start at once: the first chunks are small so the
@@ -117,7 +126,15 @@ export async function relayAudio(
   if (parsed === "passthrough") return finish(await get(rangeHeader!), method, contentType);
 
   const start = parsed?.start ?? 0;
-  const wantedEnd = parsed?.end;
+  const known = knownSizes.get(url);
+  if (known !== undefined && start >= known) {
+    return new Response(null, {
+      status: 416,
+      headers: { "accept-ranges": "bytes", "content-range": `bytes */${known}` },
+    });
+  }
+  const wantedEnd =
+    known === undefined ? parsed?.end : Math.min(parsed?.end ?? known - 1, known - 1);
 
   // Initial chunks: first, 2x, 4x, 8x, 16x, 16x of `firstChunk`, launched
   // together before the file size is known (chunks past the end come back
@@ -165,6 +182,7 @@ export async function relayAudio(
   }
 
   const total = Number(contentRange![3]);
+  rememberSize(url, total);
   const end = Math.min(wantedEnd ?? total - 1, total - 1);
   const length = end - start + 1;
   const headers = new Headers({

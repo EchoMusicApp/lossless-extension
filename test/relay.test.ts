@@ -151,3 +151,21 @@ test('streamed body is wrapped in FixedLengthStream when the runtime has one', a
   }
   assert.deepEqual(seen, [FILE.length - 500, FILE.length]);
 });
+
+test('once the file size is known, no Range request goes past EOF', async () => {
+  const o = origin();
+  await withOrigin(o, async () => {
+    const url = 'https://x.test/size-known';
+    await bytes(await relayAudio(url, 'bytes=0-1', 'GET', 'audio/flac', OPTS));
+    o.stats.ranges.length = 0;
+    const from = FILE.length - 100;
+    const r = await relayAudio(url, `bytes=${from}-`, 'GET', 'audio/flac', OPTS);
+    assert.deepEqual(await bytes(r), FILE.slice(from));
+    for (const range of o.stats.ranges) {
+      const start = Number(/bytes=(\d+)-/.exec(range)![1]);
+      assert.ok(start < FILE.length, `requested past EOF: ${range}`);
+    }
+    const past = await relayAudio(url, `bytes=${FILE.length}-`, 'GET', 'audio/flac', OPTS);
+    assert.equal(past.status, 416);
+  });
+});

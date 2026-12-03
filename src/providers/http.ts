@@ -1,7 +1,10 @@
 import type { Config } from '../config.js';
 import type { QobuzProvider, QobuzStream, QobuzTrack, Quality } from '../types.js';
 
-export class UpstreamError extends Error { constructor(public readonly status: number, message: string) { super(message); } }
+export class UpstreamError extends Error {
+  /** `final`: the upstream answered with a non-retryable status (e.g. 401); retrying cannot help. */
+  constructor(public readonly status: number, message: string, public readonly final = false) { super(message); }
+}
 
 /**
  * Adapter for an authorized, documented JSON provider. Endpoint paths are
