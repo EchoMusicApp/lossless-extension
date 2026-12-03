@@ -157,20 +157,26 @@ export async function relayAudio(url, rangeHeader, method, contentType, options 
     const body = new ReadableStream({
         async pull(controller) {
             try {
-                const nextChunk = pending.shift();
-                if (!nextChunk) {
-                    if (sent !== length)
-                        throw new RelayError(502, `relay sent ${sent} of ${length} bytes`);
-                    controller.close();
-                    return;
+                // Loop past empty chunks (past EOF): returning without enqueueing
+                // would leave the reader waiting forever.
+                for (;;) {
+                    const nextChunk = pending.shift();
+                    if (!nextChunk) {
+                        if (sent !== length)
+                            throw new RelayError(502, `relay sent ${sent} of ${length} bytes`);
+                        controller.close();
+                        return;
+                    }
+                    let bytes = await nextChunk;
+                    fill();
+                    if (sent + bytes.byteLength > length)
+                        bytes = bytes.subarray(0, length - sent);
+                    sent += bytes.byteLength;
+                    if (bytes.byteLength) {
+                        controller.enqueue(bytes);
+                        return;
+                    }
                 }
-                let bytes = await nextChunk;
-                fill();
-                if (sent + bytes.byteLength > length)
-                    bytes = bytes.subarray(0, length - sent);
-                sent += bytes.byteLength;
-                if (bytes.byteLength)
-                    controller.enqueue(bytes);
             }
             catch (error) {
                 abort.abort();
