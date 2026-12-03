@@ -77,6 +77,18 @@ export function planChunks(length: number, first: number, budget: number): numbe
 
 const CONTENT_RANGE = /^bytes (\d+)-(\d+)\/(\d+|\*)$/i;
 
+/**
+ * Cloudflare drops Content-Length from streamed responses unless the body is
+ * a FixedLengthStream. Players need that length: ExoPlayer (Echo Music)
+ * treats a FLAC without a known length as unseekable and restarts the song
+ * from the beginning on every seek. Node keeps the header as is.
+ */
+function withLength(body: ReadableStream<Uint8Array>, length: number): ReadableStream<Uint8Array> {
+  const Fixed = (globalThis as { FixedLengthStream?: new (n: number) => TransformStream<Uint8Array, Uint8Array> })
+    .FixedLengthStream;
+  return Fixed ? body.pipeThrough(new Fixed(length)) : body;
+}
+
 interface Chunk {
   from: number;
   to: number;
@@ -220,7 +232,7 @@ export async function relayAudio(
       abort.abort();
     },
   });
-  return new Response(body, { status, headers });
+  return new Response(withLength(body, length), { status, headers });
 
   async function fetchChunk({ from, to }: Chunk): Promise<Uint8Array> {
     let lastError: unknown;
@@ -287,5 +299,9 @@ async function finish(
     await upstream.body?.cancel();
     return new Response(null, { status, headers });
   }
-  return new Response(upstream.body, { status, headers });
+  const length = Number(headers.get("content-length"));
+  return new Response(
+    Number.isSafeInteger(length) && length > 0 ? withLength(upstream.body, length) : upstream.body,
+    { status, headers },
+  );
 }

@@ -130,3 +130,24 @@ test('range near the end of the file: initial chunks past EOF are skipped', asyn
     assert.deepEqual(await bytes(r2), FILE.slice(mid));
   });
 });
+
+test('streamed body is wrapped in FixedLengthStream when the runtime has one', async () => {
+  const o = origin();
+  const seen: number[] = [];
+  class FakeFixedLengthStream extends TransformStream<Uint8Array, Uint8Array> {
+    constructor(n: number) { super(); seen.push(n); }
+  }
+  (globalThis as any).FixedLengthStream = FakeFixedLengthStream;
+  try {
+    await withOrigin(o, async () => {
+      const r = await relayAudio('https://x.test/f', 'bytes=500-', 'GET', 'audio/flac', OPTS);
+      assert.deepEqual(await bytes(r), FILE.slice(500));
+      const full = await relayAudio('https://x.test/f', null, 'GET', 'audio/flac', OPTS);
+      assert.equal(Number(full.headers.get('content-length')), FILE.length);
+      assert.deepEqual(await bytes(full), FILE);
+    });
+  } finally {
+    delete (globalThis as any).FixedLengthStream;
+  }
+  assert.deepEqual(seen, [FILE.length - 500, FILE.length]);
+});
