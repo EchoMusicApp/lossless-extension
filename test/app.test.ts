@@ -51,7 +51,6 @@ test('monochrome streams are relayed through /play with Range passthrough', asyn
     assert.equal(await res.text(), 'abcd');
     assert.equal(seen?.url, 'https://tracks.monochrome.st/track/154148526534692864');
     assert.equal(seen?.range, 'bytes=10-13');
-    assert.ok(seen?.cf);
   } finally {
     globalThis.fetch = realFetch;
   }

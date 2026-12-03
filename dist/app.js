@@ -6,6 +6,7 @@ import { TtlCache } from "./cache.js";
 import { AppError, badRequest, notFound } from "./errors.js";
 import { normalizeTrack, streamResponse, upstreamIdFromPublicId, } from "./normalize.js";
 import { createProvider, createSourceProvider } from "./providers/index.js";
+import { relayAudio, RelayError, DEFAULT_RELAY_OPTIONS } from "./relay.js";
 const manifests = {
     root: { id: "com.echomusic.lossless", name: "Lossless", version: "1.0.0" },
     qobuzdl: {
@@ -40,14 +41,6 @@ const manifests = {
     },
 };
 const SEARCH_CACHE = "public, max-age=30, s-maxage=300, stale-while-revalidate=600";
-// Headers copied from the upstream audio response to the player.
-const RELAYED_HEADERS = [
-    "content-length",
-    "content-range",
-    "accept-ranges",
-    "etag",
-    "last-modified",
-];
 const AUDIO_TYPES = {
     flac: "audio/flac",
     mp3: "audio/mpeg",
@@ -85,6 +78,11 @@ export function parseQuality(value) {
  */
 export function createApp(env) {
     const config = loadConfig(env);
+    const relayOptions = {
+        ...DEFAULT_RELAY_OPTIONS,
+        parallel: config.streamParallel,
+        maxSubrequests: config.streamMaxSubrequests,
+    };
     const routes = [];
     const get = (pattern, handler) => {
         routes.push({ pattern, handler });
@@ -202,8 +200,9 @@ export function createApp(env) {
                 play.searchParams.set("atmos", atmos);
             return respond(200, { ...stream, url: play.toString() });
         });
-        // Audio relay: streams the upstream file through Cloudflare's edge cache,
-        // passing Range through so seeking works. Only hosts listed in
+        // Audio relay: downloads the file in parallel Range chunks and streams
+        // them in order (see relay.ts), because the upstream caps each
+        // connection below the bitrate of hi-res FLAC. Only hosts listed in
         // STREAM_PROXY_HOSTS are relayed, and only for signed track IDs.
         get(new RegExp(`^${prefix}/play/([^/]+)$`), async (params, [rawId], request) => {
             const quality = parseQuality(params.get("quality") ?? undefined);
@@ -211,54 +210,15 @@ export function createApp(env) {
             const { stream } = await resolveStream(rawId, quality, atmos);
             if (!isProxied(stream))
                 throw notFound("track not available");
-            const headers = new Headers({ accept: "*/*" });
-            const range = request.headers.get("range");
-            if (range)
-                headers.set("range", range);
-            const init = {
-                headers,
-                redirect: "follow",
-                cf: {
-                    cacheEverything: true,
-                    cacheTtlByStatus: {
-                        "200-299": config.streamCacheTtlSeconds,
-                        "400-599": 0,
-                    },
-                },
-            };
-            const upstream = await fetch(stream.url, init);
-            if (upstream.status === 416) {
-                // Unsatisfiable range: pass it through so the player can tell it
-                // apart from an upstream failure (RFC 9110 §15.5.17).
-                await upstream.body?.cancel();
-                const unsatisfied = new Headers({ "accept-ranges": "bytes" });
-                const contentRange = upstream.headers.get("content-range");
-                if (contentRange)
-                    unsatisfied.set("content-range", contentRange);
-                return new Response(null, { status: 416, headers: unsatisfied });
-            }
-            if (!upstream.ok || !upstream.body) {
-                await upstream.body?.cancel();
-                throw new AppError(upstream.status === 404 ? 404 : 502, "audio upstream unavailable");
-            }
-            const out = new Headers();
-            for (const name of RELAYED_HEADERS) {
-                const value = upstream.headers.get(name);
-                if (value)
-                    out.set(name, value);
-            }
-            if (!out.has("accept-ranges"))
-                out.set("accept-ranges", "bytes");
             const format = (stream.format ?? stream.container ?? "").toLowerCase();
-            const upstreamType = upstream.headers.get("content-type") ?? "";
-            out.set("content-type", AUDIO_TYPES[format] ??
-                (upstreamType.startsWith("audio/") ? upstreamType : "application/octet-stream"));
-            out.set("cache-control", "public, max-age=3600");
-            if (request.method === "HEAD") {
-                await upstream.body.cancel();
-                return new Response(null, { status: upstream.status, headers: out });
+            try {
+                return await relayAudio(stream.url, request.headers.get("range"), request.method, AUDIO_TYPES[format] ?? "application/octet-stream", relayOptions);
             }
-            return new Response(upstream.body, { status: upstream.status, headers: out });
+            catch (error) {
+                if (error instanceof RelayError)
+                    throw new AppError(error.status === 404 ? 404 : 502, "audio upstream unavailable");
+                throw new AppError(502, "audio upstream unavailable");
+            }
         });
     }
     get(/^\/$/, async () => respond(200, homePage));

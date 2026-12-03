@@ -52,14 +52,16 @@ export function loadConfig(env = {}) {
         eljohnzcBaseUrl: env.ELJOHNZC_BASE_URL ??
             "https://eljohnzc-addon.de.deplexo.com/4433c7caff7fd070309e",
         instableBaseUrl: env.INSTABLE_BASE_URL ?? "https://instable.arcod.xyz",
-        // tracks.monochrome.st serves FLAC with multi-second stalls and slow
-        // range requests, which makes playback stutter. Relaying it lets the
-        // Cloudflare edge cache the file. Set STREAM_PROXY_HOSTS="" to disable.
+        // tracks.monochrome.st caps each connection (~0.9 Mbps) below the
+        // bitrate of hi-res FLAC (~3 Mbps), so playback stalls. The relay
+        // downloads it over several connections at once. Set
+        // STREAM_PROXY_HOSTS="" (or "none") to send players to the host directly.
         streamProxyHosts: (env.STREAM_PROXY_HOSTS ?? "tracks.monochrome.st")
             .split(",")
             .map((host) => host.trim().toLowerCase())
             .filter(Boolean),
-        streamCacheTtlSeconds: positiveInt(env, "STREAM_CACHE_TTL_SECONDS", 86400),
+        streamParallel: Math.min(positiveInt(env, "STREAM_PARALLEL", 6), 6),
+        streamMaxSubrequests: Math.max(positiveInt(env, "STREAM_MAX_SUBREQUESTS", 45), 2),
         publicBaseUrl: publicBaseUrl(env.PUBLIC_BASE_URL),
     };
 }
