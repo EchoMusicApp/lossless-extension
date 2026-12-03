@@ -147,67 +147,6 @@ async function collect(stream) {
     }
     return out;
 }
-function once(bytes) {
-    let used = false;
-    return {
-        async next() {
-            if (used)
-                return null;
-            used = true;
-            return bytes;
-        },
-    };
-}
-/**
- * Reads a body eagerly into memory and hands it out in order: a helper's
- * chunk must keep downloading while chunks before it are still being sent.
- */
-class Spool {
-    parts = [];
-    done = false;
-    error;
-    waiting = [];
-    constructor(body) {
-        const reader = body.getReader();
-        void (async () => {
-            try {
-                for (;;) {
-                    const { done, value } = await reader.read();
-                    if (done)
-                        break;
-                    this.parts.push(value);
-                    this.wake();
-                }
-                this.done = true;
-            }
-            catch (error) {
-                this.error = error ?? new Error("helper stream failed");
-            }
-            this.wake();
-        })();
-    }
-    wake() {
-        const waiting = this.waiting;
-        this.waiting = [];
-        for (const resolve of waiting)
-            resolve();
-    }
-    async next() {
-        for (;;) {
-            if (this.parts.length)
-                return this.parts.shift();
-            if (this.error)
-                throw this.error;
-            if (this.done)
-                return null;
-            await new Promise((resolve) => this.waiting.push(resolve));
-        }
-    }
-}
-/** Relays one bounded chunk for a helper invocation: no seek cache, no helpers. */
-export function relayChunk(url, from, to, options) {
-    return relay(url, `bytes=${from}-${to}`, "GET", "application/octet-stream", { ...options, helpers: 0, helper: undefined, seekWindow: 0, firstChunk: Math.max(options.firstChunk, 256 * 1024) }, undefined, false);
-}
 /**
  * Answers a range that starts inside the seek cache: cached bytes first,
  * then (only if the player keeps reading) a relay from where they end.
@@ -317,19 +256,11 @@ async function relay(url, rangeHeader, method, contentType, options, waitUntil, 
     const firstResponse = get(`bytes=${initial[0].from}-${initial[0].to}`, keep.signal);
     const pending = [];
     const launch = (chunk, cache = false) => {
-        const keepIt = cache && useCache;
-        const p = fetchChunk(chunk, keepIt ? keep.signal : abort.signal);
+        const p = fetchChunk(chunk, cache ? keep.signal : abort.signal);
         p.catch(() => undefined); // surfaced when awaited in order
-        if (keepIt)
+        if (cache)
             background.push(addSpan(url, chunk.from, chunk.to, p));
-        pending.push(p.then(once));
-    };
-    const helperCount = options.helper ? Math.max(0, options.helpers ?? 0) : 0;
-    let helpersInFlight = 0;
-    const launchHelper = (chunk) => {
-        helpersInFlight += 1;
-        const source = helperSource(chunk);
-        pending.push(Promise.resolve(source));
+        pending.push(p);
     };
     let first;
     try {
@@ -403,7 +334,7 @@ async function relay(url, rangeHeader, method, contentType, options, waitUntil, 
     }
     // The first chunk feeds the player and the seek cache at once.
     let firstBody = first.body;
-    if (firstBody && useCache) {
+    if (firstBody) {
         const [toPlayer, toCache] = firstBody.tee();
         firstBody = toPlayer;
         background.push(addSpan(url, initial[0].from, Math.min(initial[0].to, end), collect(toCache)));
@@ -426,12 +357,6 @@ async function relay(url, rangeHeader, method, contentType, options, waitUntil, 
     }
     let launched = 0;
     const fill = () => {
-        if (helperCount > 0) {
-            // Each helper uses its own connections: keep `helperCount` of them busy.
-            while (helpersInFlight < helperCount && launched < rest.length)
-                launchHelper(rest[launched++]);
-            return;
-        }
         // The first chunk's connection counts while it is still streaming.
         const limit = options.parallel - (firstReader ? 1 : 0);
         while (pending.length < limit && launched < rest.length)
@@ -458,23 +383,15 @@ async function relay(url, rangeHeader, method, contentType, options, waitUntil, 
                 // Loop past empty chunks (past EOF): returning without enqueueing
                 // would leave the reader waiting forever.
                 for (;;) {
-                    const head = pending[0];
-                    if (!head) {
+                    const nextChunk = pending.shift();
+                    if (!nextChunk) {
                         if (sent !== length)
                             throw new RelayError(502, `relay sent ${sent} of ${length} bytes`);
                         controller.close();
                         return;
                     }
-                    const source = await head;
-                    const piece = await source.next();
-                    if (piece === null) {
-                        pending.shift();
-                        if (source.helper)
-                            helpersInFlight -= 1;
-                        fill();
-                        continue;
-                    }
-                    let bytes = piece;
+                    let bytes = await nextChunk;
+                    fill();
                     if (sent + bytes.byteLength > length)
                         bytes = bytes.subarray(0, length - sent);
                     sent += bytes.byteLength;
@@ -496,55 +413,6 @@ async function relay(url, rangeHeader, method, contentType, options, waitUntil, 
         },
     });
     return new Response(withLength(body, length), { status, headers });
-    /**
-     * A chunk fetched by a helper invocation, streamed as it arrives. If the
-     * helper fails or comes up short, the rest of the chunk is fetched here.
-     */
-    function helperSource({ from, to }) {
-        const size = to - from + 1;
-        let got = 0;
-        let spool;
-        let fellBack = false;
-        const started = (async () => {
-            try {
-                const res = await options.helper(url, from, to, abort.signal);
-                if (res.status !== 206 || Number(res.headers.get("content-length")) !== size || !res.body) {
-                    await res.body?.cancel();
-                    return;
-                }
-                spool = new Spool(res.body);
-            }
-            catch {
-                // falls back below
-            }
-        })();
-        return {
-            helper: true,
-            async next() {
-                await started;
-                if (spool) {
-                    try {
-                        const part = await spool.next();
-                        if (part && got + part.byteLength <= size) {
-                            got += part.byteLength;
-                            return part;
-                        }
-                        if (!part && got === size)
-                            return null;
-                    }
-                    catch {
-                        // falls back below
-                    }
-                    spool = undefined;
-                }
-                if (got < size && !fellBack) {
-                    fellBack = true;
-                    return fetchChunk({ from: from + got, to }, abort.signal);
-                }
-                return null;
-            },
-        };
-    }
     async function fetchChunk({ from, to }, signal) {
         let lastError;
         for (let attempt = 0; attempt <= options.retries; attempt += 1) {

@@ -1,6 +1,6 @@
 import test from 'node:test';
 import assert from 'node:assert/strict';
-import { relayAudio, relayChunk, planChunks, parseRange, resetRelayCache, type RelayOptions } from '../src/relay.js';
+import { relayAudio, planChunks, parseRange, resetRelayCache, type RelayOptions } from '../src/relay.js';
 
 const FILE = new Uint8Array(3_000_123).map((_, i) => (i * 31 + 7) % 251);
 const OPTS: RelayOptions = { parallel: 6, maxSubrequests: 45, firstChunk: 64 * 1024, retries: 1 };
@@ -282,52 +282,4 @@ test('a read that starts in the seek cache continues upstream where it ends', as
     assert.ok(o.stats.calls > calls, 'the part after the cached bytes was fetched');
     assert.ok(o.stats.ranges.slice(calls).every((r) => Number(/bytes=(\d+)/.exec(r)![1]) >= 1876000));
   });
-});
-
-test('helpers relay the bulk of the file, byte-exact', async () => {
-  const o = origin();
-  const calls: string[] = [];
-  const opts: RelayOptions = {
-    ...OPTS,
-    firstChunk: 8 * 1024,
-    helpers: 2,
-    helper: async (url, from, to) => {
-      calls.push(`${from}-${to}`);
-      return relayChunk(url, from, to, OPTS);
-    },
-  };
-  await withOrigin(o, async () => {
-    const res = await relayAudio('https://x.test/f', null, 'GET', 'audio/flac', opts);
-    assert.equal(res.status, 200);
-    assert.deepEqual(await bytes(res), FILE);
-  });
-  assert.ok(calls.length >= 1, 'helpers were used');
-});
-
-test('a failing or short helper falls back to fetching the chunk directly', async () => {
-  const o = origin();
-  let n = 0;
-  const opts: RelayOptions = {
-    ...OPTS,
-    firstChunk: 8 * 1024,
-    helpers: 2,
-    helper: async (url, from, to) => {
-      n += 1;
-      if (n === 1) return new Response('busy', { status: 503 });
-      if (n === 2) {
-        // Right headers, but the body stops halfway.
-        const full = new Uint8Array(await (await relayChunk(url, from, to, OPTS)).arrayBuffer());
-        return new Response(full.subarray(0, Math.floor(full.length / 2)), {
-          status: 206,
-          headers: { 'content-length': String(to - from + 1) },
-        });
-      }
-      throw new Error('helper unreachable');
-    },
-  };
-  await withOrigin(o, async () => {
-    const res = await relayAudio('https://x.test/f', 'bytes=100-', 'GET', 'audio/flac', opts);
-    assert.deepEqual(await bytes(res), FILE.slice(100));
-  });
-  assert.ok(n >= 2);
 });
