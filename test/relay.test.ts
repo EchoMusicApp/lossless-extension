@@ -169,3 +169,40 @@ test('once the file size is known, no Range request goes past EOF', async () => 
     assert.equal(past.status, 416);
   });
 });
+
+test('first chunk streams before it has fully arrived (fast seek probes)', async () => {
+  const real = globalThis.fetch;
+  let firstChunkDone = false;
+  globalThis.fetch = (async (_u: RequestInfo | URL, init?: RequestInit) => {
+    const m = /^bytes=(\d+)-(\d*)$/.exec(new Headers(init?.headers).get('range') ?? '')!;
+    const start = Number(m[1]);
+    const end = Math.min(Number(m[2]), FILE.length - 1);
+    const headers = { 'content-range': `bytes ${start}-${end}/${FILE.length}` };
+    if (start !== 1000) return new Response(FILE.slice(start, end + 1), { status: 206, headers });
+    // First chunk: send 4 KB now, the rest only after 300 ms.
+    const body = new ReadableStream<Uint8Array>({
+      async start(c) {
+        c.enqueue(FILE.slice(start, start + 4096));
+        await new Promise((r) => setTimeout(r, 300));
+        c.enqueue(FILE.slice(start + 4096, end + 1));
+        firstChunkDone = true;
+        c.close();
+      },
+    });
+    return new Response(body, { status: 206, headers });
+  }) as typeof fetch;
+  try {
+    const t0 = Date.now();
+    const r = await relayAudio('https://x.test/stream-first', 'bytes=1000-', 'GET', 'audio/flac', OPTS);
+    const reader = r.body!.getReader();
+    const { value } = await reader.read();
+    assert.ok(Date.now() - t0 < 200, `first bytes took ${Date.now() - t0} ms`);
+    assert.equal(firstChunkDone, false);
+    assert.deepEqual(value, FILE.slice(1000, 1000 + 4096));
+    let rest = value!.byteLength;
+    for (;;) { const { done, value: v } = await reader.read(); if (done) break; rest += v.byteLength; }
+    assert.equal(rest, FILE.length - 1000);
+  } finally {
+    globalThis.fetch = real;
+  }
+});

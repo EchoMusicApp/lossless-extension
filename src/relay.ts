@@ -200,10 +200,11 @@ export async function relayAudio(
     return new Response(null, { status, headers });
   }
 
-  // The first chunk joins the front of the queue.
-  const firstBytes = first.arrayBuffer().then((b) => new Uint8Array(b));
-  firstBytes.catch(() => undefined);
-  pending.unshift(firstBytes);
+  // The first chunk is streamed to the player as it arrives, not buffered:
+  // ExoPlayer seeks a FLAC without a seek table by binary search, opening
+  // 6-8 ranges in a row and reading only a few KB of each, so each probe
+  // must answer at the upstream's first byte.
+  let firstReader: ReadableStreamDefaultReader<Uint8Array> | undefined = first.body?.getReader();
 
   // Plan the rest of the range now that its end is known.
   const rest: Chunk[] = [];
@@ -216,13 +217,27 @@ export async function relayAudio(
   }
   let launched = 0;
   const fill = () => {
-    while (pending.length < options.parallel && launched < rest.length) launch(rest[launched++]!);
+    // The first chunk's connection counts while it is still streaming.
+    const limit = options.parallel - (firstReader ? 1 : 0);
+    while (pending.length < limit && launched < rest.length) launch(rest[launched++]!);
   };
 
   let sent = 0;
   const body = new ReadableStream<Uint8Array>({
     async pull(controller) {
       try {
+        if (firstReader) {
+          const { done, value } = await firstReader.read();
+          if (!done) {
+            let bytes = value;
+            if (sent + bytes.byteLength > length) bytes = bytes.subarray(0, length - sent);
+            sent += bytes.byteLength;
+            if (bytes.byteLength) controller.enqueue(bytes);
+            return;
+          }
+          firstReader = undefined;
+          fill();
+        }
         // Loop past empty chunks (past EOF): returning without enqueueing
         // would leave the reader waiting forever.
         for (;;) {
@@ -248,6 +263,7 @@ export async function relayAudio(
     },
     cancel() {
       abort.abort();
+      firstReader?.cancel().catch(() => undefined);
     },
   });
   return new Response(withLength(body, length), { status, headers });
