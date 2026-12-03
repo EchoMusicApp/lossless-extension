@@ -13,7 +13,8 @@ workers_dev = true
 enabled = true
 
 # The relay fetches big parts of a file through other invocations of this
-# same worker, each with its own six upstream connections (STREAM_HELPERS).
+# same worker, each with its own six upstream connections, when
+# STREAM_HELPERS is set (off by default).
 [[services]]
 binding = "SELF"
 service = "lossless-extension"

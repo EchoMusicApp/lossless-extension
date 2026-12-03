@@ -111,8 +111,11 @@ export function loadConfig(env: Env = {}): Config {
     streamParallel: Math.min(positiveInt(env, "STREAM_PARALLEL", 6), 6),
     streamMaxSubrequests: Math.max(positiveInt(env, "STREAM_MAX_SUBREQUESTS", 45), 2),
     // Each helper is another invocation of this worker with its own six
-    // connections; needs the SELF service binding (wrangler.toml).
-    streamHelpers: Math.min(Math.max(Number.parseInt(env.STREAM_HELPERS ?? "2", 10) || 0, 0), 4),
+    // connections; needs the SELF service binding (wrangler.toml). Off by
+    // default: measured on tracks.monochrome.st, 2 helpers (12 connections)
+    // gave 7.5 Mbps against 7.75 Mbps for 6 direct ones - the host caps the
+    // total per client, not only per connection. Try it for other hosts.
+    streamHelpers: Math.min(Math.max(Number.parseInt(env.STREAM_HELPERS ?? "0", 10) || 0, 0), 4),
     publicBaseUrl: publicBaseUrl(env.PUBLIC_BASE_URL),
   };
 }

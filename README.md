@@ -138,6 +138,7 @@ curl -i "http://localhost:8787/stream/<track_id>?quality=LOSSLESS"
 | `STREAM_PROXY_HOSTS` | `tracks.monochrome.st` | Comma-separated hosts to relay; `""` or `none` turns the relay off |
 | `STREAM_PARALLEL` | `6` | Concurrent upstream requests per song (max 6, the Workers connection limit) |
 | `STREAM_MAX_SUBREQUESTS` | `45` | Upstream requests per response; keep under 50 on the Workers free plan |
+| `STREAM_HELPERS` | `0` | Other invocations of this worker (through the `SELF` service binding) that fetch big parts of a file, each over its own connections. Helps only if the host limits each connection but not the total; Monochrome limits the total |
 
 Behind a TLS proxy on Node (Vercel sets this automatically), set `TRUST_PROXY=1` or `PUBLIC_BASE_URL=https://your-host` so relay URLs come back as `https://`.
 
