@@ -43,10 +43,10 @@ export class LastBabeProvider {
                     body = await response.json();
                 }
                 catch {
-                    throw new UpstreamError(502, 'LastBabe returned invalid JSON');
+                    throw new UpstreamError(502, 'LastBabe returned invalid JSON', true);
                 }
                 if (!response.ok) {
-                    const error = new UpstreamError(retryable(response.status) ? 502 : response.status === 404 ? 404 : 400, 'LastBabe backend request failed');
+                    const error = new UpstreamError(retryable(response.status) || response.status !== 404 ? 502 : 404, 'LastBabe backend request failed', !retryable(response.status));
                     if (!retryable(response.status) || attempt >= this.config.upstreamRetries)
                         throw error;
                     lastError = error;
@@ -56,7 +56,7 @@ export class LastBabeProvider {
             }
             catch (error) {
                 if (error instanceof UpstreamError) {
-                    if (error.status !== 502 || attempt >= this.config.upstreamRetries)
+                    if (error.status !== 502 || error.final || attempt >= this.config.upstreamRetries)
                         throw error;
                 }
                 else

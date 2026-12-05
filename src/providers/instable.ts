@@ -47,9 +47,9 @@ export class InstableProvider implements QobuzProvider {
           signal: controller.signal,
         });
         let body: unknown;
-        try { body = await response.json(); } catch { throw new UpstreamError(502, 'Instable returned invalid JSON'); }
+        try { body = await response.json(); } catch { throw new UpstreamError(502, 'Instable returned invalid JSON', true); }
         if (!response.ok) {
-          const error = new UpstreamError(retryable(response.status) ? 502 : response.status === 404 ? 404 : 400, 'Instable request failed');
+          const error = new UpstreamError(retryable(response.status) || response.status !== 404 ? 502 : 404, 'Instable request failed', !retryable(response.status));
           if (!retryable(response.status) || attempt >= maxAttempts) throw error;
           lastError = error;
         } else if (isRecord(body) && body.success === false) {
@@ -57,7 +57,7 @@ export class InstableProvider implements QobuzProvider {
         } else return body;
       } catch (error) {
         if (error instanceof UpstreamError) {
-          if (error.status !== 502 || attempt >= maxAttempts) throw error;
+          if (error.status !== 502 || error.final || attempt >= maxAttempts) throw error;
           lastError = error;
         } else lastError = error;
       } finally { clearTimeout(timeout); }

@@ -36,10 +36,10 @@ export class QobuzDlProvider {
                     body = await response.json();
                 }
                 catch {
-                    throw new UpstreamError(502, 'Qobuz-DL provider returned invalid JSON');
+                    throw new UpstreamError(502, 'Qobuz-DL provider returned invalid JSON', true);
                 }
                 if (!response.ok) {
-                    const error = new UpstreamError(retryableStatus(response.status) ? 502 : response.status === 404 ? 404 : 400, upstreamMessage(body));
+                    const error = new UpstreamError(retryableStatus(response.status) || response.status !== 404 ? 502 : 404, upstreamMessage(body), !retryableStatus(response.status));
                     if (!retryableStatus(response.status) || attempt >= this.config.upstreamRetries)
                         throw error;
                     lastError = error;
@@ -55,7 +55,7 @@ export class QobuzDlProvider {
             }
             catch (error) {
                 if (error instanceof UpstreamError) {
-                    if (error.status !== 502 || attempt >= this.config.upstreamRetries)
+                    if (error.status !== 502 || error.final || attempt >= this.config.upstreamRetries)
                         throw error;
                 }
                 lastError = error;

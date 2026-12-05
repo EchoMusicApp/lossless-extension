@@ -1,9 +1,24 @@
 // Node.js adapter (local dev, Zoho Catalyst, Vercel). For Cloudflare see worker.ts.
 import { createServer, } from "node:http";
+import { Readable } from "node:stream";
+import { pipeline } from "node:stream/promises";
 import { loadConfig } from "./config.js";
 import { createApp, parseQuality } from "./app.js";
 const env = process.env;
 const app = createApp(env);
+// Behind a TLS-terminating proxy (Vercel, Zoho, nginx) the socket is plain
+// HTTP, so trust X-Forwarded-Proto there. Otherwise keep http:// for local dev.
+const trustProxy = env.VERCEL === "1" || env.TRUST_PROXY === "1";
+function requestScheme(req) {
+    if (!trustProxy)
+        return "http";
+    const header = req.headers["x-forwarded-proto"];
+    const proto = (Array.isArray(header) ? header[0] : header)
+        ?.split(",")[0]
+        ?.trim()
+        .toLowerCase();
+    return proto === "https" ? "https" : "http";
+}
 function toRequest(req) {
     const host = req.headers.host ?? "localhost";
     const headers = new Headers();
@@ -14,7 +29,7 @@ function toRequest(req) {
         else if (value !== undefined)
             headers.set(key, value);
     }
-    return new Request(new URL(req.url ?? "/", `http://${host}`), {
+    return new Request(new URL(req.url ?? "/", `${requestScheme(req)}://${host}`), {
         method: req.method,
         headers,
     });
@@ -26,10 +41,20 @@ export async function handler(req, res) {
         headers[key] = value;
     });
     res.writeHead(response.status, headers);
-    res.end(Buffer.from(await response.arrayBuffer()));
+    if (!response.body || req.method === "HEAD") {
+        await response.body?.cancel();
+        res.end();
+        return;
+    }
+    // Stream the body so audio starts playing before the upstream download
+    // finishes; pipeline applies backpressure and tears down on client abort.
+    await pipeline(Readable.fromWeb(response.body), res);
 }
 const server = createServer((req, res) => {
     handler(req, res).catch((error) => {
+        // A client that stops playback mid-track closes the socket; not an error.
+        if (error.code === "ERR_STREAM_PREMATURE_CLOSE")
+            return;
         console.error(error);
         if (!res.headersSent)
             res.writeHead(500);

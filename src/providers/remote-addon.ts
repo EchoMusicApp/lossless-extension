@@ -35,7 +35,7 @@ export class RemoteAddonProvider implements QobuzProvider {
       const response = await fetch(url, { headers: { accept: 'application/json' }, signal: controller.signal });
       let body: unknown;
       try { body = await response.json(); } catch { throw new UpstreamError(502, 'Deezer backend returned invalid JSON'); }
-      if (!response.ok) throw new UpstreamError(response.status >= 500 ? 502 : response.status, 'Deezer backend request failed');
+      if (!response.ok) throw new UpstreamError(response.status === 404 ? 404 : 502, 'Deezer backend request failed');
       return body;
     } catch (error) {
       if (error instanceof UpstreamError) throw error;

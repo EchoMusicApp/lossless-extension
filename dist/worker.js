@@ -4,7 +4,7 @@ import { createApp } from "./app.js";
 // One app per isolate; rebuilt only if the env object changes (e.g. new deploy).
 const apps = new WeakMap();
 export default {
-    async fetch(request, env) {
+    async fetch(request, env, ctx) {
         let app = apps.get(env);
         if (!app) {
             try {
@@ -22,6 +22,6 @@ export default {
             }
             apps.set(env, app);
         }
-        return app.fetch(request);
+        return app.fetch(request, ctx ? (promise) => ctx.waitUntil(promise) : undefined);
     },
 };

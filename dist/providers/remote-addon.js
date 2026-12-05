@@ -41,7 +41,7 @@ export class RemoteAddonProvider {
                 throw new UpstreamError(502, 'Deezer backend returned invalid JSON');
             }
             if (!response.ok)
-                throw new UpstreamError(response.status >= 500 ? 502 : response.status, 'Deezer backend request failed');
+                throw new UpstreamError(response.status === 404 ? 404 : 502, 'Deezer backend request failed');
             return body;
         }
         catch (error) {

@@ -6,17 +6,39 @@ import { createRacingProvider } from './racing.js';
 import { MonochromeProvider } from './monochrome.js';
 import { RemoteAddonProvider } from './remote-addon.js';
 import { InstableProvider } from './instable.js';
+import { CircuitBreakerProvider, DEFAULT_BREAKER } from './breaker.js';
 export function createProvider(config) {
     if (config.provider === 'qobuzdl')
         return new QobuzDlProvider(config);
     if (config.provider === 'multi') {
-        return createRacingProvider(new QobuzDlProvider(config), new LastBabeProvider(config), new MonochromeProvider(config));
+        return createRacingProvider(guarded(config, 'qobuzdl', new QobuzDlProvider(config)), guarded(config, 'lastbabe', new LastBabeProvider(config)), guarded(config, 'monochrome', new MonochromeProvider(config)));
     }
     if (config.provider === 'http')
         return new HttpQobuzProvider(config);
     return new StubQobuzProvider();
 }
+// One breaker per source per app, shared by the default addon and the
+// per-source addons, so a dead backend is skipped everywhere at once.
+const breakers = new WeakMap();
+// Monochrome is the source that works; only pause it briefly.
+const BREAKER_OPTIONS = {
+    monochrome: { threshold: 3, cooldownMs: 30 * 1000, maxCooldownMs: 2 * 60 * 1000 },
+};
+function guarded(config, name, provider) {
+    let forConfig = breakers.get(config);
+    if (!forConfig)
+        breakers.set(config, (forConfig = new Map()));
+    let breaker = forConfig.get(name);
+    if (!breaker) {
+        breaker = new CircuitBreakerProvider(name, provider, BREAKER_OPTIONS[name] ?? DEFAULT_BREAKER);
+        forConfig.set(name, breaker);
+    }
+    return breaker;
+}
 export function createSourceProvider(config, source) {
+    return guarded(config, source, createUnguardedSource(config, source));
+}
+function createUnguardedSource(config, source) {
     if (source === 'qobuzdl')
         return new QobuzDlProvider({ ...config, apiBaseUrl: config.apiBaseUrl ?? 'https://qobuz-dll.foreyou.workers.dev' });
     if (source === 'monochrome')

@@ -6,6 +6,10 @@ import { TtlCache } from "./cache.js";
 import { AppError, badRequest, notFound } from "./errors.js";
 import { normalizeTrack, streamResponse, upstreamIdFromPublicId, } from "./normalize.js";
 import { createProvider, createSourceProvider } from "./providers/index.js";
+import { relayAudio, RelayError, DEFAULT_RELAY_OPTIONS } from "./relay.js";
+// The waitUntil of the request being handled, for handlers that start
+// background work (the relay keeps filling its seek cache after a cancel).
+const backgroundFor = new WeakMap();
 const manifests = {
     root: { id: "com.echomusic.lossless", name: "Lossless", version: "1.0.0" },
     qobuzdl: {
@@ -40,6 +44,17 @@ const manifests = {
     },
 };
 const SEARCH_CACHE = "public, max-age=30, s-maxage=300, stale-while-revalidate=600";
+const AUDIO_TYPES = {
+    flac: "audio/flac",
+    mp3: "audio/mpeg",
+    mpeg: "audio/mpeg",
+    m4a: "audio/mp4",
+    mp4: "audio/mp4",
+    aac: "audio/aac",
+    ogg: "audio/ogg",
+    opus: "audio/ogg",
+    wav: "audio/wav",
+};
 function respond(status, body, headers = {}) {
     const isText = typeof body === "string";
     return new Response(isText ? body : JSON.stringify(body), {
@@ -66,12 +81,60 @@ export function parseQuality(value) {
  */
 export function createApp(env) {
     const config = loadConfig(env);
+    const relayOptions = {
+        ...DEFAULT_RELAY_OPTIONS,
+        parallel: config.streamParallel,
+        maxSubrequests: config.streamMaxSubrequests,
+    };
     const routes = [];
     const get = (pattern, handler) => {
         routes.push({ pattern, handler });
     };
     function registerAddon(prefix, provider, manifest) {
         const searchCache = new TtlCache(config.cacheTtlMs);
+        // Resolved streams, so range requests during playback and seeking do not
+        // re-run the provider lookup.
+        const streamCache = new TtlCache(Math.min(config.cacheTtlMs, 5 * 60 * 1000), 500);
+        async function resolveStream(rawId, quality, atmos) {
+            let id;
+            try {
+                id = decodeURIComponent(rawId ?? "");
+            }
+            catch {
+                throw notFound("track not found");
+            }
+            if (!/^qobuz_[A-Za-z0-9_-]{10,120}$/.test(id))
+                throw notFound("track not found");
+            const key = `${id}\u0000${quality}\u0000${atmos}`;
+            const cached = streamCache.get(key);
+            if (cached)
+                return { id, stream: cached };
+            const upstreamId = upstreamIdFromPublicId(id, config.idSecret);
+            if (!upstreamId)
+                throw notFound("track not available");
+            const stream = await provider.getStream(upstreamId, quality, atmos);
+            if (!stream)
+                throw notFound("track not available");
+            let result;
+            try {
+                result = streamResponse(stream, quality);
+            }
+            catch {
+                throw notFound("track has no playable rendition");
+            }
+            streamCache.set(key, result);
+            return { id, stream: result };
+        }
+        const isProxied = (stream) => {
+            if (stream.manifest && stream.manifest !== "none")
+                return false;
+            try {
+                return config.streamProxyHosts.includes(new URL(stream.url).hostname.toLowerCase());
+            }
+            catch {
+                return false;
+            }
+        };
         get(new RegExp(`^${prefix}/manifest\\.json$`), async () => respond(200, {
             ...manifest,
             resources: ["search", "stream"],
@@ -117,39 +180,58 @@ export function createApp(env) {
                     return respond(200, { tracks: stale, stale: true }, {
                         "Cache-Control": "public, max-age=10, s-maxage=30, stale-while-revalidate=120",
                     });
-                throw error;
+                // A failed upstream search is a gateway failure, not a bad request:
+                // a 401 or 404 from the backend means the backend is broken.
+                if (error instanceof AppError)
+                    throw error;
+                const status = error.status;
+                if (typeof status === "number" && status >= 500)
+                    throw error;
+                throw new AppError(502, "upstream service unavailable");
             }
         });
-        get(new RegExp(`^${prefix}/stream/([^/]+)$`), async (params, [rawId]) => {
+        get(new RegExp(`^${prefix}/stream/([^/]+)$`), async (params, [rawId], request) => {
             const quality = parseQuality(params.get("quality") ?? undefined);
             const atmos = params.get("atmos") ?? "auto";
-            let id;
-            try {
-                id = decodeURIComponent(rawId ?? "");
-            }
-            catch {
-                throw notFound("track not found");
-            }
-            if (!/^qobuz_[A-Za-z0-9_-]{10,120}$/.test(id))
-                throw notFound("track not found");
-            const upstreamId = upstreamIdFromPublicId(id, config.idSecret);
-            if (!upstreamId)
+            const { id, stream } = await resolveStream(rawId, quality, atmos);
+            if (!isProxied(stream))
+                return respond(200, stream);
+            // Point the player at our relay instead of the slow upstream host.
+            const play = new URL(`${prefix}/play/${encodeURIComponent(id)}`, config.publicBaseUrl ?? request.url);
+            play.searchParams.set("quality", quality.toLowerCase());
+            if (params.has("atmos"))
+                play.searchParams.set("atmos", atmos);
+            return respond(200, { ...stream, url: play.toString() });
+        });
+        // Audio relay: downloads the file in parallel Range chunks and streams
+        // them in order (see relay.ts), because the upstream caps each
+        // connection below the bitrate of hi-res FLAC. Only hosts listed in
+        // STREAM_PROXY_HOSTS are relayed, and only for signed track IDs.
+        get(new RegExp(`^${prefix}/play/([^/]+)$`), async (params, [rawId], request) => {
+            const quality = parseQuality(params.get("quality") ?? undefined);
+            const atmos = params.get("atmos") ?? "auto";
+            const { stream } = await resolveStream(rawId, quality, atmos);
+            if (!isProxied(stream))
                 throw notFound("track not available");
-            const stream = await provider.getStream(upstreamId, quality, atmos);
-            if (!stream)
-                throw notFound("track not available");
-            let result;
+            const format = (stream.format ?? stream.container ?? "").toLowerCase();
             try {
-                result = streamResponse(stream, quality);
+                return await relayAudio(stream.url, request.headers.get("range"), request.method, AUDIO_TYPES[format] ?? "application/octet-stream", relayOptions, backgroundFor.get(request));
             }
-            catch {
-                throw notFound("track has no playable rendition");
+            catch (error) {
+                // 503 means "busy, try again": Echo Music then waits and pauses its
+                // prefetching instead of dropping the song.
+                if (error instanceof RelayError)
+                    throw new AppError(error.status === 404 ? 404 : error.status === 503 ? 503 : 502, "audio upstream unavailable");
+                throw new AppError(502, "audio upstream unavailable");
             }
-            return respond(200, result);
         });
     }
     get(/^\/$/, async () => respond(200, homePage));
     get(/^\/health$/, async () => respond(200, { ok: true }));
+    get(/^\/favicon\.ico$/, async () => new Response(null, {
+        status: 204,
+        headers: { "Cache-Control": "public, max-age=86400" },
+    }));
     registerAddon("", createProvider(config), manifests.root);
     registerAddon("/a", createSourceProvider(config, "qobuzdl"), manifests.qobuzdl);
     registerAddon("/b", createSourceProvider(config, "lastbabe"), manifests.lastbabe);
@@ -158,7 +240,9 @@ export function createApp(env) {
     registerAddon("/e", createSourceProvider(config, "eljohnzc"), manifests.eljohnzc);
     registerAddon("/f", createSourceProvider(config, "instable"), manifests.instable);
     return {
-        async fetch(request) {
+        async fetch(request, waitUntil) {
+            if (waitUntil)
+                backgroundFor.set(request, waitUntil);
             try {
                 if (request.method !== "GET" && request.method !== "HEAD")
                     return respond(405, { error: "method not allowed" });
@@ -166,7 +250,7 @@ export function createApp(env) {
                 for (const route of routes) {
                     const match = route.pattern.exec(url.pathname);
                     if (match)
-                        return await route.handler(url.searchParams, match.slice(1));
+                        return await route.handler(url.searchParams, match.slice(1), request);
                 }
                 return respond(404, { error: "not found" });
             }

@@ -40,15 +40,15 @@ export class LastBabeProvider implements QobuzProvider {
       try {
         const response = await fetch(url, { headers: { accept: 'application/json' }, signal: controller.signal });
         let body: unknown;
-        try { body = await response.json(); } catch { throw new UpstreamError(502, 'LastBabe returned invalid JSON'); }
+        try { body = await response.json(); } catch { throw new UpstreamError(502, 'LastBabe returned invalid JSON', true); }
         if (!response.ok) {
-          const error = new UpstreamError(retryable(response.status) ? 502 : response.status === 404 ? 404 : 400, 'LastBabe backend request failed');
+          const error = new UpstreamError(retryable(response.status) || response.status !== 404 ? 502 : 404, 'LastBabe backend request failed', !retryable(response.status));
           if (!retryable(response.status) || attempt >= this.config.upstreamRetries) throw error;
           lastError = error;
         } else return body;
       } catch (error) {
         if (error instanceof UpstreamError) {
-          if (error.status !== 502 || attempt >= this.config.upstreamRetries) throw error;
+          if (error.status !== 502 || error.final || attempt >= this.config.upstreamRetries) throw error;
         } else lastError = error;
       } finally { clearTimeout(timeout); }
       await delay(200 * 2 ** attempt);

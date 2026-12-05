@@ -15,6 +15,14 @@ export interface Config {
   deezerBaseUrl?: string;
   eljohnzcBaseUrl?: string;
   instableBaseUrl?: string;
+  /** Stream hosts whose audio is relayed through this server and edge-cached. */
+  streamProxyHosts: string[];
+  /** Concurrent upstream Range requests per relayed song. */
+  streamParallel: number;
+  /** Upstream requests allowed per relayed response (Workers free plan: 50). */
+  streamMaxSubrequests: number;
+  /** Public origin used to build relay URLs, e.g. https://addon.example.com. */
+  publicBaseUrl?: string;
 }
 
 /** Environment variables: `process.env` on Node, the `env` binding on Workers. */
@@ -26,6 +34,19 @@ const positiveInt = (env: Env, name: string, fallback: number): number => {
     throw new Error(`${name} must be a positive integer`);
   return value;
 };
+
+function publicBaseUrl(value?: string): string | undefined {
+  if (!value?.trim()) return undefined;
+  let url: URL;
+  try {
+    url = new URL(value.trim());
+  } catch {
+    throw new Error("PUBLIC_BASE_URL must be an absolute URL");
+  }
+  if (url.protocol !== "https:" && url.protocol !== "http:")
+    throw new Error("PUBLIC_BASE_URL must be an http(s) URL");
+  return url.origin;
+}
 
 export function loadConfig(env: Env = {}): Config {
   const provider = (env.QOBUZ_PROVIDER ?? "multi").toLowerCase();
@@ -77,5 +98,16 @@ export function loadConfig(env: Env = {}): Config {
       "https://eljohnzc-addon.de.deplexo.com/4433c7caff7fd070309e",
     instableBaseUrl:
       env.INSTABLE_BASE_URL ?? "https://instable.arcod.xyz",
+    // tracks.monochrome.st caps each connection (~0.9 Mbps) below the
+    // bitrate of hi-res FLAC (~3 Mbps), so playback stalls. The relay
+    // downloads it over several connections at once. Set
+    // STREAM_PROXY_HOSTS="" (or "none") to send players to the host directly.
+    streamProxyHosts: (env.STREAM_PROXY_HOSTS ?? "tracks.monochrome.st")
+      .split(",")
+      .map((host) => host.trim().toLowerCase())
+      .filter(Boolean),
+    streamParallel: Math.min(positiveInt(env, "STREAM_PARALLEL", 6), 6),
+    streamMaxSubrequests: Math.max(positiveInt(env, "STREAM_MAX_SUBREQUESTS", 45), 2),
+    publicBaseUrl: publicBaseUrl(env.PUBLIC_BASE_URL),
   };
 }
