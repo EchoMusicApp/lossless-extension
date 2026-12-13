@@ -12,8 +12,11 @@ workers_dev = true
 [observability]
 enabled = true
 
-# Non-secret overrides (all optional - defaults live in src/config.ts).
-# [vars]
-# QOBUZ_PROVIDER = "multi"
-# CACHE_TTL_SECONDS = "300"
-# REQUEST_TIMEOUT_MS = "6000"
+[placement]
+mode = "smart"
+
+[vars]
+QOBUZ_PROVIDER = "multi"
+STREAM_PROXY_HOSTS = "tracks.monochrome.st"
+STREAM_PARALLEL = "6"
+STREAM_MAX_SUBREQUESTS = "45"   # Increase to "300" if on Workers Paid plan
