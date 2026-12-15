@@ -8,6 +8,7 @@ import { createRacingProvider } from './racing.js';
 import { MonochromeProvider } from './monochrome.js';
 import { RemoteAddonProvider } from './remote-addon.js';
 import { InstableProvider } from './instable.js';
+import { DeezerProvider } from './deezer.js';
 import { CircuitBreakerProvider, DEFAULT_BREAKER, type BreakerOptions } from './breaker.js';
 
 export type IsolatedSource = 'qobuzdl' | 'lastbabe' | 'monochrome' | 'deezer' | 'eljohnzc' | 'instable';
@@ -19,6 +20,7 @@ export function createProvider(config: Config): QobuzProvider {
       guarded(config, 'qobuzdl', new QobuzDlProvider(config)),
       guarded(config, 'lastbabe', new LastBabeProvider(config)),
       guarded(config, 'monochrome', new MonochromeProvider(config)),
+      guarded(config, 'deezer', new DeezerProvider(config)),
     );
   }
   if (config.provider === 'http') return new HttpQobuzProvider(config);
@@ -50,7 +52,7 @@ export function createSourceProvider(config: Config, source: IsolatedSource): Qo
 function createUnguardedSource(config: Config, source: IsolatedSource): QobuzProvider {
   if (source === 'qobuzdl') return new QobuzDlProvider({ ...config, apiBaseUrl: config.apiBaseUrl ?? 'https://qobuz-dll.foreyou.workers.dev' });
   if (source === 'monochrome') return new MonochromeProvider(config);
-  if (source === 'deezer') return new RemoteAddonProvider(config);
+  if (source === 'deezer') return new DeezerProvider(config);
   if (source === 'eljohnzc') return new RemoteAddonProvider(config, config.eljohnzcBaseUrl);
   if (source === 'instable') return new InstableProvider(config);
   return new LastBabeProvider(config);

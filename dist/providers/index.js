@@ -6,12 +6,13 @@ import { createRacingProvider } from './racing.js';
 import { MonochromeProvider } from './monochrome.js';
 import { RemoteAddonProvider } from './remote-addon.js';
 import { InstableProvider } from './instable.js';
+import { DeezerProvider } from './deezer.js';
 import { CircuitBreakerProvider, DEFAULT_BREAKER } from './breaker.js';
 export function createProvider(config) {
     if (config.provider === 'qobuzdl')
         return new QobuzDlProvider(config);
     if (config.provider === 'multi') {
-        return createRacingProvider(guarded(config, 'qobuzdl', new QobuzDlProvider(config)), guarded(config, 'lastbabe', new LastBabeProvider(config)), guarded(config, 'monochrome', new MonochromeProvider(config)));
+        return createRacingProvider(guarded(config, 'qobuzdl', new QobuzDlProvider(config)), guarded(config, 'lastbabe', new LastBabeProvider(config)), guarded(config, 'monochrome', new MonochromeProvider(config)), guarded(config, 'deezer', new DeezerProvider(config)));
     }
     if (config.provider === 'http')
         return new HttpQobuzProvider(config);
@@ -44,7 +45,7 @@ function createUnguardedSource(config, source) {
     if (source === 'monochrome')
         return new MonochromeProvider(config);
     if (source === 'deezer')
-        return new RemoteAddonProvider(config);
+        return new DeezerProvider(config);
     if (source === 'eljohnzc')
         return new RemoteAddonProvider(config, config.eljohnzcBaseUrl);
     if (source === 'instable')

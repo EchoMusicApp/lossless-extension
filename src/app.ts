@@ -11,6 +11,7 @@ import {
 } from "./normalize.js";
 import { createProvider, createSourceProvider } from "./providers/index.js";
 import { relayAudio, RelayError, type RelayOptions, DEFAULT_RELAY_OPTIONS } from "./relay.js";
+import { relayDeezerAudio } from "./deezer-relay.js";
 import type { QobuzProvider, QobuzStream, Quality, PublicTrack } from "./types.js";
 
 type Handler = (
@@ -167,6 +168,7 @@ export function createApp(env: Env): App {
 
     const isProxied = (stream: QobuzStream): boolean => {
       if (stream.manifest && stream.manifest !== "none") return false;
+      if (stream.decrypt === "deezer") return true;
       try {
         return config.streamProxyHosts.includes(new URL(stream.url).hostname.toLowerCase());
       } catch {
@@ -251,7 +253,8 @@ export function createApp(env: Env): App {
       );
       play.searchParams.set("quality", quality.toLowerCase());
       if (params.has("atmos")) play.searchParams.set("atmos", atmos);
-      return respond(200, { ...stream, url: play.toString() });
+      const { decrypt: _decrypt, decryptKey: _decryptKey, decryptSize: _decryptSize, ...publicStream } = stream;
+      return respond(200, { ...publicStream, url: play.toString() });
     });
 
     // Audio relay: downloads the file in parallel Range chunks and streams
@@ -264,12 +267,23 @@ export function createApp(env: Env): App {
       const { stream } = await resolveStream(rawId, quality, atmos);
       if (!isProxied(stream)) throw notFound("track not available");
       const format = (stream.format ?? stream.container ?? "").toLowerCase();
+      const contentType = AUDIO_TYPES[format] ?? "application/octet-stream";
       try {
+        if (stream.decrypt === "deezer" && stream.decryptKey) {
+          return await relayDeezerAudio(
+            stream.url,
+            stream.decryptKey,
+            stream.decryptSize,
+            request.headers.get("range"),
+            request.method,
+            contentType,
+          );
+        }
         return await relayAudio(
           stream.url,
           request.headers.get("range"),
           request.method,
-          AUDIO_TYPES[format] ?? "application/octet-stream",
+          contentType,
           relayOptions,
           backgroundFor.get(request),
         );
