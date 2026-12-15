@@ -229,8 +229,8 @@ export function createApp(env) {
                 // 503 means "busy, try again": Echo Music then waits and pauses its
                 // prefetching instead of dropping the song.
                 if (error instanceof RelayError)
-                    throw new AppError(error.status === 404 ? 404 : error.status === 503 ? 503 : 502, "audio upstream unavailable");
-                throw new AppError(502, "audio upstream unavailable");
+                    throw new AppError(error.status === 404 ? 404 : error.status === 503 ? 503 : 502, `audio upstream unavailable: ${error.message}`);
+                throw new AppError(502, `audio upstream unavailable: ${error instanceof Error ? error.message : String(error)}`);
             }
         });
     }
