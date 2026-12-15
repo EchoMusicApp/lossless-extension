@@ -6,11 +6,13 @@
   A self-hosted lossless audio addon for Echo Music, powered by multi-provider streaming.
 </p>
 
+> **Actively maintained by the repository owner.** This fork is working and verified with FLAC playback. For the app itself, releases, setup, and more information, please refer to [EchoMusicApp/Echo-Music](https://github.com/EchoMusicApp/Echo-Music).
+
 ## Overview
 
 Lossless Extension resolves lossless audio streams across multiple upstream providers in parallel, serving whichever responds first. It integrates directly into Echo Music to deliver FLAC and high-fidelity audio with automatic quality fallback.
 
-> **Note:** This addon is community-maintained and relies on third-party upstream providers. As a result, streams may stop working at any time without notice, though active efforts will always be made to restore functionality.
+> **Note:** This addon is actively maintained by the repository owner and relies on third-party upstream providers. Streams may still change or stop working unexpectedly, but fixes and updates are actively maintained. For app info, see [EchoMusicApp/Echo-Music](https://github.com/EchoMusicApp/Echo-Music).
 
 ## Quick Setup
 
@@ -80,7 +82,7 @@ Providers can be queried collectively or routed individually using path prefixes
 | `/a` | Qobuz-DL | Lossless |
 | `/b` | LastBabe | Lossless |
 | `/c` | Monochrome | FLAC |
-| `/d` | Deezer | High / Low |
+| `/d` | Deezer | FLAC / Lossless (MP3 fallback) |
 | `/e` | Eljohnzc | Lossless |
 | `/f` | Instable | Lossless |
 
@@ -133,6 +135,8 @@ curl -i "http://localhost:8787/stream/<track_id>?quality=LOSSLESS"
 
 `tracks.monochrome.st` limits each connection to well under the ~3 Mbps a hi-res FLAC needs, so a player streaming it directly stalls. For hosts in `STREAM_PROXY_HOSTS`, `/stream` returns a `/play/<id>` link on this server instead; `/play` downloads the file over several Range requests at once and streams the pieces to the player in order.
 
+Deezer streams use `BF_CBC_STRIPE` encryption (every third 2048-byte stripe is Blowfish-CBC encrypted). Their `/play/<id>` relay fetches aligned byte ranges and decrypts the encrypted stripes with a statically imported WebAssembly Blowfish module, so Range requests and seeking work byte-exactly on Cloudflare Workers.
+
 | Variable | Default | Meaning |
 |---|---|---|
 | `STREAM_PROXY_HOSTS` | `tracks.monochrome.st` | Comma-separated hosts to relay; `""` or `none` turns the relay off |
@@ -145,12 +149,12 @@ Behind a TLS proxy on Node (Vercel sets this automatically), set `TRUST_PROXY=1`
 
 - **No Media Stored:** This server operates as a real-time metadata resolver and stream relay. It keeps no audio on disk or in a cache. For hosts listed in `STREAM_PROXY_HOSTS` (default `tracks.monochrome.st`), audio passes through the server in memory while it plays. Set `STREAM_PROXY_HOSTS=""` to turn relaying off.
 - **Host Responsibility:** Users deploying and hosting this software are solely responsible for compliance with applicable local laws, regulations, and third-party terms of service.
-- **Availability:** This project is maintained on a best-effort community basis. Upstream provider endpoints may change or go offline without notice; fixes are developed to restore streaming as quickly as possible.
+- **Availability:** This fork is actively maintained by the repository owner; FLAC playback has been verified working. Upstream provider endpoints may change or go offline without notice, and fixes are applied to restore streaming as quickly as possible. For more info, see [EchoMusicApp/Echo-Music](https://github.com/EchoMusicApp/Echo-Music).
 - **Disclaimer:** This is an independent, community-driven project not affiliated with, endorsed by, or sponsored by Qobuz, Deezer, JioSaavn, or any upstream service providers.
 
 ## Credits
 
-All source files and provider implementations provided by [Silly Kat](https://github.com/KATx-dev).
+All source files and provider implementations provided by [Silly Kat](https://github.com/KATx-dev). Actively maintained fork; see [EchoMusicApp/Echo-Music](https://github.com/EchoMusicApp/Echo-Music) for more information about the app.
 
 ## License
 
