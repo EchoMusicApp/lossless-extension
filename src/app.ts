@@ -168,6 +168,11 @@ export function createApp(env: Env): App {
     const isProxied = (stream: QobuzStream): boolean => {
       if (stream.manifest && stream.manifest !== "none") return false;
       try {
+        // "*" relays every direct (non-manifest) stream. Android plays a
+        // direct upstream URL over one connection, and most provider CDNs
+        // pace a single connection below hi-res FLAC, so only relayed hosts
+        // (Monochrome by default) played reliably there.
+        if (config.streamProxyHosts.includes("*")) return true;
         return config.streamProxyHosts.includes(new URL(stream.url).hostname.toLowerCase());
       } catch {
         return false;

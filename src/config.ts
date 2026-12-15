@@ -101,7 +101,8 @@ export function loadConfig(env: Env = {}): Config {
     // tracks.monochrome.st caps each connection (~0.9 Mbps) below the
     // bitrate of hi-res FLAC (~3 Mbps), so playback stalls. The relay
     // downloads it over several connections at once. Set
-    // STREAM_PROXY_HOSTS="" (or "none") to send players to the host directly.
+    // STREAM_PROXY_HOSTS="" (or "none") to send players to the host directly,
+    // or "*" to relay every provider's direct stream (recommended for Android).
     streamProxyHosts: (env.STREAM_PROXY_HOSTS ?? "tracks.monochrome.st")
       .split(",")
       .map((host) => host.trim().toLowerCase())
