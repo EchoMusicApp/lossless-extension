@@ -11,6 +11,7 @@ import { createDeezerDecryptor } from "./providers/blowfish.js";
 
 const STRIPE_SIZE = 2048;
 const CONTENT_RANGE = /^bytes (\d+)-(\d+)\/(\d+|\*)$/i;
+const UPSTREAM_TIMEOUT_MS = 20_000;
 
 interface ByteRange {
   start: number;
@@ -89,6 +90,7 @@ export async function relayDeezerAudio(
   const alignedEnd = Math.min(size - 1, Math.ceil((end + 1) / STRIPE_SIZE) * STRIPE_SIZE - 1);
   const abort = new AbortController();
   let response: Response;
+  const connectTimer = setTimeout(() => abort.abort(), UPSTREAM_TIMEOUT_MS);
   try {
     response = await fetch(url, {
       headers: { accept: "*/*", range: `bytes=${alignedStart}-${alignedEnd}` },
@@ -96,6 +98,8 @@ export async function relayDeezerAudio(
     });
   } catch {
     throw new RelayError(503, "deezer audio upstream did not answer");
+  } finally {
+    clearTimeout(connectTimer);
   }
   if (!response.ok || !response.body) {
     await response.body?.cancel();
@@ -124,6 +128,16 @@ export async function relayDeezerAudio(
   let eof = false;
   let sent = 0;
   let closed = false;
+  let idleTimer: ReturnType<typeof setTimeout> | undefined;
+  const resetIdle = (): void => {
+    if (idleTimer !== undefined) clearTimeout(idleTimer);
+    idleTimer = setTimeout(() => abort.abort(), UPSTREAM_TIMEOUT_MS);
+  };
+  const clearIdle = (): void => {
+    if (idleTimer !== undefined) clearTimeout(idleTimer);
+    idleTimer = undefined;
+  };
+  resetIdle();
 
   const body = new ReadableStream<Uint8Array>({
     async pull(controller) {
@@ -149,6 +163,7 @@ export async function relayDeezerAudio(
               if (slice.byteLength > 0) controller.enqueue(slice);
               if (sent >= length) {
                 closed = true;
+                clearIdle();
                 abort.abort();
                 reader.cancel().catch(() => undefined);
                 controller.close();
@@ -159,9 +174,11 @@ export async function relayDeezerAudio(
           if (eof) {
             if (sent !== length) throw new RelayError(502, `deezer relay sent ${sent} of ${length} bytes`);
             closed = true;
+            clearIdle();
             controller.close();
             return;
           }
+          resetIdle();
           const { done, value } = await reader.read();
           if (done) {
             eof = true;
@@ -179,6 +196,7 @@ export async function relayDeezerAudio(
           carry = concat(carry, chunk);
         }
       } catch (error) {
+        clearIdle();
         abort.abort();
         reader.cancel().catch(() => undefined);
         if (error instanceof RelayError) controller.error(error);
@@ -187,6 +205,7 @@ export async function relayDeezerAudio(
     },
     cancel() {
       closed = true;
+      clearIdle();
       abort.abort();
       reader.cancel().catch(() => undefined);
     },
