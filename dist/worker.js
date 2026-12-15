@@ -1,6 +1,9 @@
 // Cloudflare Workers entrypoint.
 // Config comes from wrangler.toml [vars] and secrets (`wrangler secret put`).
 import { createApp } from "./app.js";
+import blowfishWasm from "./providers/blowfish.wasm";
+import { setBlowfishWasmModule } from "./providers/blowfish.js";
+setBlowfishWasmModule(blowfishWasm);
 // One app per isolate; rebuilt only if the env object changes (e.g. new deploy).
 const apps = new WeakMap();
 export default {
