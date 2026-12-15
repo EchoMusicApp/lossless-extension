@@ -119,7 +119,7 @@ export function createApp(env) {
             catch {
                 throw notFound("track not found");
             }
-            if (!/^qobuz_[A-Za-z0-9_-]{10,120}$/.test(id))
+            if (!/^qobuz_[A-Za-z0-9_-]{10,1024}$/.test(id))
                 throw notFound("track not found");
             const key = `${id}\u0000${quality}\u0000${atmos}`;
             const cached = streamCache.get(key);
