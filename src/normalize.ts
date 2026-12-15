@@ -73,9 +73,25 @@ export function streamResponse(
     throw new Error("unsupported manifest type");
   return {
     ...stream,
-    format: stream.format?.toLowerCase(),
+    format: (stream.format ?? inferFormat(stream)).toLowerCase() || undefined,
     quality: stream.quality ?? requested,
   };
+}
+
+/**
+ * A format for a provider that did not name one, from the codec, the
+ * container or the URL's extension. Echo Music on Android labels a stream
+ * without "flac" in its format as MP3 and keeps its cache as YouTube bytes.
+ */
+export function inferFormat(stream: QobuzStream): string {
+  const named = (stream.codec ?? stream.container ?? "").toLowerCase();
+  if (named) return named;
+  try {
+    const ext = /\.([a-z0-9]{2,4})$/i.exec(new URL(stream.url).pathname)?.[1];
+    return ext?.toLowerCase() ?? "";
+  } catch {
+    return "";
+  }
 }
 
 function sign(encoded: string, secret: string): string {
