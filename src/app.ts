@@ -67,6 +67,21 @@ const manifests = {
     name: "Instable Lossless",
     version: "1.0.0",
   },
+  netease: {
+    id: "com.EchoMusic.qobuz.netease",
+    name: "NetEase Lossless",
+    version: "1.0.0",
+  },
+  kuwo: {
+    id: "com.EchoMusic.qobuz.kuwo",
+    name: "Kuwo Lossless",
+    version: "1.0.0",
+  },
+  kugou: {
+    id: "com.EchoMusic.qobuz.kugou",
+    name: "Kugou Lossless",
+    version: "1.0.0",
+  },
 } as const;
 
 const SEARCH_CACHE = "public, max-age=30, s-maxage=300, stale-while-revalidate=600";
@@ -316,6 +331,9 @@ export function createApp(env: Env): App {
   registerAddon("/d", createSourceProvider(config, "deezer"), manifests.deezer);
   registerAddon("/e", createSourceProvider(config, "eljohnzc"), manifests.eljohnzc);
   registerAddon("/f", createSourceProvider(config, "instable"), manifests.instable);
+  registerAddon("/g", createSourceProvider(config, "netease"), manifests.netease);
+  registerAddon("/h", createSourceProvider(config, "kuwo"), manifests.kuwo);
+  registerAddon("/i", createSourceProvider(config, "kugou"), manifests.kugou);
 
   return {
     async fetch(request: Request, waitUntil?: WaitUntil): Promise<Response> {

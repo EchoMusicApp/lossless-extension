@@ -43,6 +43,9 @@ export function createRacingProvider(
   deezer?: QobuzProvider,
   eljohnzc?: QobuzProvider,
   instable?: QobuzProvider,
+  netease?: QobuzProvider,
+  kuwo?: QobuzProvider,
+  kugou?: QobuzProvider,
 ): QobuzProvider {
   const sources: Source[] = [
     { name: 'lastbabe', provider: lastbabe },
@@ -52,5 +55,8 @@ export function createRacingProvider(
   if (monochrome) sources.unshift({ name: 'monochrome', provider: monochrome });
   if (eljohnzc) sources.unshift({ name: 'eljohnzc', provider: eljohnzc });
   if (instable) sources.unshift({ name: 'instable', provider: instable });
+  if (netease) sources.unshift({ name: 'netease', provider: netease });
+  if (kuwo) sources.unshift({ name: 'kuwo', provider: kuwo });
+  if (kugou) sources.unshift({ name: 'kugou', provider: kugou });
   return new RacingProvider(sources);
 }

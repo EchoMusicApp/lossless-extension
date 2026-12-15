@@ -15,6 +15,7 @@ export interface Config {
   deezerBaseUrl?: string;
   eljohnzcBaseUrl?: string;
   instableBaseUrl?: string;
+  neteaseBaseUrl?: string;
   /** Stream hosts whose audio is relayed through this server and edge-cached. */
   streamProxyHosts: string[];
   /** Concurrent upstream Range requests per relayed song. */
@@ -98,6 +99,10 @@ export function loadConfig(env: Env = {}): Config {
       "https://eljohnzc-addon.de.deplexo.com/4433c7caff7fd070309e",
     instableBaseUrl:
       env.INSTABLE_BASE_URL ?? "https://instable.arcod.xyz",
+    neteaseBaseUrl:
+      env.NETEASE_METING_BASE_URL ??
+      env.NETEASE_BASE_URL ??
+      "https://api.qijieya.cn/meting/",
     // tracks.monochrome.st caps each connection (~0.9 Mbps) below the
     // bitrate of hi-res FLAC (~3 Mbps), so playback stalls. The relay
     // downloads it over several connections at once. Set

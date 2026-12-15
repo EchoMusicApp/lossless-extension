@@ -52,6 +52,9 @@ export function loadConfig(env = {}) {
         eljohnzcBaseUrl: env.ELJOHNZC_BASE_URL ??
             "https://eljohnzc-addon.de.deplexo.com/4433c7caff7fd070309e",
         instableBaseUrl: env.INSTABLE_BASE_URL ?? "https://instable.arcod.xyz",
+        neteaseBaseUrl: env.NETEASE_METING_BASE_URL ??
+            env.NETEASE_BASE_URL ??
+            "https://api.qijieya.cn/meting/",
         // tracks.monochrome.st caps each connection (~0.9 Mbps) below the
         // bitrate of hi-res FLAC (~3 Mbps), so playback stalls. The relay
         // downloads it over several connections at once. Set

@@ -1,3 +1,3 @@
 ## Note
 
-Actively maintained by the repository owner. This fork is working and verified with FLAC playback. For the app itself, releases, setup, and more information, please refer to [EchoMusicApp/Echo-Music](https://github.com/EchoMusicApp/Echo-Music).
+Actively maintained and optimized by myself. This fork is functioning and currently verified with FLAC playback. For how-to and how to use it for addon (like BitChord, ReChord), please refer to [EchoMusicApp/Echo-Music](https://github.com/EchoMusicApp/lossless-extension). 
