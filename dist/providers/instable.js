@@ -1,4 +1,5 @@
 import { UpstreamError } from './http.js';
+import { bestQobuzLossless } from './qobuz-quality.js';
 export class InstableProvider {
     config;
     constructor(config) {
@@ -11,12 +12,18 @@ export class InstableProvider {
         return items.filter(isRecord).map(toTrack).filter((track) => track !== null);
     }
     async getStream(trackId, quality, _atmos) {
-        const body = await this.request(`/api/player/stream/${encodeURIComponent(trackId)}`, { quality: qualityId(quality) });
+        if (quality === 'LOSSLESS') {
+            return bestQobuzLossless((qualityId) => this.fetchStream(trackId, qualityId, quality));
+        }
+        return this.fetchStream(trackId, qualityId(quality), quality);
+    }
+    async fetchStream(trackId, qualityId, quality) {
+        const body = await this.request(`/api/player/stream/${encodeURIComponent(trackId)}`, { quality: qualityId });
         if (!isRecord(body) || typeof body.url !== 'string' || !/^https:\/\//i.test(body.url))
             return null;
         return {
             url: body.url,
-            format: mimeFormat(body.mimeType),
+            format: mimeFormat(body.mimeType) ?? 'flac',
             quality: typeof body.quality === 'number' ? String(body.quality) : quality,
             manifest: 'none',
             encrypted: false,
@@ -98,7 +105,7 @@ function toTrack(raw) {
         audioQuality: typeof raw.maximum_bit_depth === 'number' ? 'LOSSLESS' : undefined,
     };
 }
-function qualityId(quality) { return quality === 'LOSSLESS' ? '27' : '5'; }
+function qualityId(_quality) { return '5'; }
 function mimeFormat(value) { return typeof value === 'string' ? value.split('/').pop() : undefined; }
 function isRecord(value) { return typeof value === 'object' && value !== null; }
 function retryable(status) { return status === 408 || status === 425 || status === 429 || status >= 500; }

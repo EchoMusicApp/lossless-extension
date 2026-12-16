@@ -1,8 +1,9 @@
+import { parseFlacInfo, readLeadingBytes } from '../flac.js';
+import { compareFlacQuality, flacTier } from '../quality.js';
 const SEARCH_URL = 'https://mobiles.kugou.com/api/v3/search/song';
 const RESOLVER = 'https://yy.kxwa.top/lx/api/';
 const HAITANG_BASES = ['https://musicapi.haitangw.net/kgqq/kg.php', 'https://music.haitangw.cc/kgqq/kg.php'];
 const TIMEOUT_MS = 8500;
-const FLAC = [0x66, 0x4c, 0x61, 0x43];
 export class KugouProvider {
     // The stream resolver can issue short-lived CDN URLs. Reuse the validated
     // URL between /stream and the subsequent Range requests from the player.
@@ -68,8 +69,9 @@ export class KugouProvider {
         if (!/^[a-f0-9]{16,64}$/i.test(hash) || !/^[a-f0-9]{16,64}$/i.test(sqhash))
             return null;
         const resolveForHash = async (resourceHash) => {
-            const attempts = [];
-            const run = (name, resolve) => attempts.push((async () => {
+            const highResolution = [];
+            const lossless = [];
+            const run = (target, name, resolve) => target.push(async () => {
                 const found = await resolve();
                 const audio = safeKugouUrl(found);
                 if (!audio || /\.(mp3|m4a|aac|ogg|opus|kgm|mflac)(?:$|\?)/i.test(audio.pathname + audio.search))
@@ -77,12 +79,14 @@ export class KugouProvider {
                 const inspected = await inspectFlac(audio, expectedDuration);
                 if (!inspected)
                     throw new Error(name + '_INVALID_FLAC');
+                const tier = flacTier(inspected.bitDepth, inspected.sampleRate);
                 return {
                     url: inspected.url, format: 'flac', codec: 'flac', container: 'flac',
                     quality: 'LOSSLESS', manifest: 'none', encrypted: false,
                     sampleRate: inspected.sampleRate, bitDepth: inspected.bitDepth, bitrate: inspected.bitrate,
+                    ...(tier ? { tier } : {}),
                 };
-            })());
+            });
             const addCommon = (endpoint, key) => {
                 endpoint.searchParams.set(key, resourceHash);
                 if (albumId)
@@ -90,41 +94,57 @@ export class KugouProvider {
                 if (albumAudioId)
                     endpoint.searchParams.set('album_audio_id', albumAudioId);
             };
-            for (const quality of ['flac24bit', 'flac'])
-                run('kxwa', async () => {
-                    const endpoint = new URL(RESOLVER);
-                    endpoint.searchParams.set('source', 'kg');
-                    addCommon(endpoint, 'songmid');
-                    endpoint.searchParams.set('quality', quality);
-                    const doc = await jsonDoc(endpoint, 'lx-music');
-                    if (/^(mp3|aac|m4a|ogg|opus|kgm|mflac)/i.test(String(doc.format ?? doc.ext ?? doc.extname ?? '')))
-                        throw new Error('kxwa_NOT_FLAC');
-                    return resolverAudio(doc);
+            run(highResolution, 'kxwa', async () => {
+                const endpoint = new URL(RESOLVER);
+                endpoint.searchParams.set('source', 'kg');
+                addCommon(endpoint, 'songmid');
+                endpoint.searchParams.set('quality', 'flac24bit');
+                const doc = await jsonDoc(endpoint, 'lx-music');
+                if (/^(mp3|aac|m4a|ogg|opus|kgm|mflac)/i.test(String(doc.format ?? doc.ext ?? doc.extname ?? '')))
+                    throw new Error('kxwa_NOT_FLAC');
+                return resolverAudio(doc);
+            });
+            run(lossless, 'kxwa', async () => {
+                const endpoint = new URL(RESOLVER);
+                endpoint.searchParams.set('source', 'kg');
+                addCommon(endpoint, 'songmid');
+                endpoint.searchParams.set('quality', 'flac');
+                const doc = await jsonDoc(endpoint, 'lx-music');
+                if (/^(mp3|aac|m4a|ogg|opus|kgm|mflac)/i.test(String(doc.format ?? doc.ext ?? doc.extname ?? '')))
+                    throw new Error('kxwa_NOT_FLAC');
+                return resolverAudio(doc);
+            });
+            for (const base of HAITANG_BASES) {
+                run(highResolution, 'haitangw', async () => {
+                    const endpoint = new URL(base);
+                    endpoint.searchParams.set('type', 'json');
+                    addCommon(endpoint, 'id');
+                    endpoint.searchParams.set('level', 'hires');
+                    return resolverAudio(await jsonDoc(endpoint, browserUA()));
                 });
-            for (const base of HAITANG_BASES)
-                for (const level of ['hires', 'lossless'])
-                    run('haitangw', async () => {
-                        const endpoint = new URL(base);
-                        endpoint.searchParams.set('type', 'json');
-                        addCommon(endpoint, 'id');
-                        endpoint.searchParams.set('level', level);
-                        return resolverAudio(await jsonDoc(endpoint, browserUA()));
-                    });
-            run('coco', async () => {
+                run(lossless, 'haitangw', async () => {
+                    const endpoint = new URL(base);
+                    endpoint.searchParams.set('type', 'json');
+                    addCommon(endpoint, 'id');
+                    endpoint.searchParams.set('level', 'lossless');
+                    return resolverAudio(await jsonDoc(endpoint, browserUA()));
+                });
+            }
+            run(highResolution, 'coco', async () => {
                 const endpoint = new URL('https://cocodownloader.markqq.com/api/url');
                 addCommon(endpoint, 'id');
                 endpoint.searchParams.set('hash', resourceHash);
                 endpoint.searchParams.set('provider', 'kugou');
                 return resolverAudio(await jsonDoc(endpoint, browserUA()));
             });
-            run('chksz', async () => {
+            run(highResolution, 'chksz', async () => {
                 const endpoint = new URL('https://api.chksz.com/api/kugou_music');
                 addCommon(endpoint, 'id');
                 endpoint.searchParams.set('hash', resourceHash);
                 endpoint.searchParams.set('size', 'master');
                 return resolverAudio(await jsonDoc(endpoint, browserUA()));
             });
-            run('baka', async () => {
+            run(lossless, 'baka', async () => {
                 const endpoint = new URL('https://api.baka.plus/meting/');
                 for (const [key, value] of Object.entries({ server: 'kugou', type: 'url', id: resourceHash, br: '2000' }))
                     endpoint.searchParams.set(key, value);
@@ -137,7 +157,10 @@ export class KugouProvider {
                     throw new Error('baka_NO_REDIRECT');
                 return new URL(location, endpoint).toString();
             });
-            return Promise.any(attempts);
+            const best = await racePreferred(highResolution.map((attempt) => attempt()), (stream) => (stream.bitDepth ?? 0) >= 24);
+            if (best)
+                return best;
+            return racePreferred(lossless.map((attempt) => attempt()), () => true);
         };
         let stream;
         try {
@@ -159,6 +182,46 @@ export class KugouProvider {
         this.streamCache.set(trackId, { stream, expiresAt: Date.now() + 8 * 60_000 });
         return stream;
     }
+}
+async function racePreferred(attempts, accept) {
+    if (attempts.length === 0)
+        throw new Error('NO_ATTEMPTS');
+    return new Promise((resolve, reject) => {
+        let pending = attempts.length;
+        let fallback;
+        let lastError;
+        let settled = false;
+        const finish = () => {
+            if (settled)
+                return;
+            settled = true;
+            if (fallback)
+                resolve(fallback);
+            else
+                reject(lastError ?? new Error('NO_STREAM'));
+        };
+        for (const attempt of attempts) {
+            attempt.then((stream) => {
+                if (settled)
+                    return;
+                if (accept(stream)) {
+                    settled = true;
+                    resolve(stream);
+                    return;
+                }
+                if (!fallback || compareFlacQuality(stream, fallback) > 0)
+                    fallback = stream;
+                pending -= 1;
+                if (pending === 0)
+                    finish();
+            }).catch((error) => {
+                lastError = error;
+                pending -= 1;
+                if (pending === 0)
+                    finish();
+            });
+        }
+    });
 }
 async function jsonDoc(endpoint, userAgent) {
     const response = await fetch(endpoint, {
@@ -243,40 +306,18 @@ async function inspectFlac(url, expectedDuration) {
         await response.body?.cancel();
         return null;
     }
-    const reader = response.body?.getReader();
-    if (!reader)
+    const bytes = await readLeadingBytes(response, 42);
+    const info = parseFlacInfo(bytes);
+    if (!info)
         return null;
-    const bytes = [];
-    try {
-        while (bytes.length < 42) {
-            const part = await reader.read();
-            if (part.done)
-                break;
-            for (const byte of part.value) {
-                bytes.push(byte);
-                if (bytes.length === 42)
-                    break;
-            }
-        }
-    }
-    finally {
-        await reader.cancel().catch(() => undefined);
-    }
-    if (bytes.length < 42 || !FLAC.every((b, i) => bytes[i] === b))
-        return null;
-    const packed = (BigInt(bytes[18]) << 56n) | (BigInt(bytes[19]) << 48n) |
-        (BigInt(bytes[20]) << 40n) | (BigInt(bytes[21]) << 32n) |
-        (BigInt(bytes[22]) << 24n) | (BigInt(bytes[23]) << 16n) |
-        (BigInt(bytes[24]) << 8n) | BigInt(bytes[25]);
-    const sampleRate = Number((packed >> 44n) & 0xfffffn);
-    const bitDepth = Number(((packed >> 36n) & 31n) + 1n);
-    const totalSamples = Number(packed & 0xfffffffffn);
-    if (!sampleRate || !totalSamples || ![16, 20, 24, 32].includes(bitDepth))
-        return null;
-    const duration = totalSamples / sampleRate;
-    if (expectedDuration && Math.abs(duration - expectedDuration) > Math.max(5, expectedDuration * 0.03))
+    if (expectedDuration && Math.abs(info.duration - expectedDuration) > Math.max(5, expectedDuration * 0.03))
         return null;
     const match = response.headers.get('content-range')?.match(/\/(\d+)$/);
     const size = match ? Number(match[1]) : positiveNumber(response.headers.get('content-length'));
-    return { url: finalUrl.toString(), sampleRate, bitDepth, bitrate: size ? Math.round(size * 8 / duration / 1000) : undefined };
+    return {
+        url: finalUrl.toString(),
+        sampleRate: info.sampleRate,
+        bitDepth: info.bitDepth,
+        bitrate: size ? Math.round(size * 8 / info.duration / 1000) : undefined,
+    };
 }

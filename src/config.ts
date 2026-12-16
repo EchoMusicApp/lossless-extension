@@ -16,6 +16,8 @@ export interface Config {
   eljohnzcBaseUrl?: string;
   instableBaseUrl?: string;
   neteaseBaseUrl?: string;
+  muzoBaseUrl?: string;
+  muzoApiKey?: string;
   /** Stream hosts whose audio is relayed through this server and edge-cached. */
   streamProxyHosts: string[];
   /** Concurrent upstream Range requests per relayed song. */
@@ -103,6 +105,8 @@ export function loadConfig(env: Env = {}): Config {
       env.NETEASE_METING_BASE_URL ??
       env.NETEASE_BASE_URL ??
       "https://api.qijieya.cn/meting/",
+    muzoBaseUrl: env.MUZO_BASE_URL ?? "https://data.kouzu.in",
+    muzoApiKey: env.MUZO_API_KEY?.trim() || undefined,
     // tracks.monochrome.st caps each connection (~0.9 Mbps) below the
     // bitrate of hi-res FLAC (~3 Mbps), so playback stalls. The relay
     // downloads it over several connections at once. Set

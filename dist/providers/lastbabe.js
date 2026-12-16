@@ -1,5 +1,7 @@
 import { createHash } from 'node:crypto';
 import { UpstreamError } from './http.js';
+import { probeFlac } from '../flac.js';
+import { attachFlacInfo } from '../quality.js';
 export class LastBabeProvider {
     config;
     constructor(config) {
@@ -17,7 +19,7 @@ export class LastBabeProvider {
         const body = await this.request(`/stream/${encodeURIComponent(trackId)}`, { quality });
         if (!isRecord(body) || typeof body.url !== 'string' || !/^https:\/\//i.test(body.url))
             return null;
-        return {
+        const stream = {
             url: body.url,
             format: stringValue(body.format),
             quality: stringValue(body.quality) ?? quality,
@@ -25,7 +27,18 @@ export class LastBabeProvider {
             container: stringValue(body.container),
             manifest: body.manifest === 'hls' || body.manifest === 'dash' ? body.manifest : 'none',
             encrypted: body.encrypted === true,
+            sampleRate: numberValue(body.sampleRate ?? body.sample_rate),
+            bitDepth: numberValue(body.bitDepth ?? body.bit_depth),
+            bitrate: numberValue(body.bitrate),
         };
+        if (quality === 'LOSSLESS' &&
+            stream.encrypted !== true &&
+            (stream.manifest ?? 'none') === 'none' &&
+            (!stream.format || stream.format.toLowerCase() === 'flac') &&
+            (stream.sampleRate === undefined || stream.bitDepth === undefined)) {
+            return attachFlacInfo(stream, (await probeFlac(stream.url)) ?? undefined);
+        }
+        return stream;
     }
     async request(path, params) {
         const base = await this.resolveBaseUrl();
@@ -139,5 +152,6 @@ function toTrack(raw) {
 }
 function isRecord(value) { return typeof value === 'object' && value !== null; }
 function stringValue(value) { return typeof value === 'string' ? value : undefined; }
+function numberValue(value) { return typeof value === 'number' && Number.isFinite(value) && value > 0 ? value : undefined; }
 function retryable(status) { return status === 408 || status === 425 || status === 429 || status >= 500; }
 function delay(ms) { return new Promise(resolve => setTimeout(resolve, ms)); }

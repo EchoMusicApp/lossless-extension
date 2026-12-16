@@ -1,5 +1,6 @@
 import { createHmac, timingSafeEqual } from "node:crypto";
 import type { PublicTrack, QobuzStream, QobuzTrack, Quality } from "./types.js";
+import { flacTier } from "./quality.js";
 
 const DEFAULT_ID_SECRET = "qobuz-EchoMusic-id-secret-v1";
 
@@ -71,10 +72,13 @@ export function streamResponse(
   }
   if (stream.manifest && !["none", "hls", "dash"].includes(stream.manifest))
     throw new Error("unsupported manifest type");
+  const format = stream.format?.toLowerCase();
+  const tier = stream.tier ?? (format === "flac" || stream.format === undefined ? flacTier(stream.bitDepth, stream.sampleRate) : undefined);
   return {
     ...stream,
-    format: stream.format?.toLowerCase(),
+    format,
     quality: stream.quality ?? requested,
+    ...(tier ? { tier } : {}),
   };
 }
 

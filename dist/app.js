@@ -58,6 +58,11 @@ const manifests = {
         name: "Kugou Lossless",
         version: "1.0.0",
     },
+    muzo: {
+        id: "com.EchoMusic.qobuz.muzo",
+        name: "Muzo Lossless",
+        version: "1.0.0",
+    },
 };
 const SEARCH_CACHE = "public, max-age=30, s-maxage=300, stale-while-revalidate=600";
 const AUDIO_TYPES = {
@@ -146,6 +151,8 @@ export function createApp(env) {
                 return false;
             if (stream.decrypt === "deezer")
                 return true;
+            if (stream.headers && Object.keys(stream.headers).length > 0)
+                return true;
             try {
                 return config.streamProxyHosts.includes(new URL(stream.url).hostname.toLowerCase());
             }
@@ -219,7 +226,7 @@ export function createApp(env) {
             play.searchParams.set("quality", quality.toLowerCase());
             if (params.has("atmos"))
                 play.searchParams.set("atmos", atmos);
-            const { decrypt: _decrypt, decryptKey: _decryptKey, decryptSize: _decryptSize, ...publicStream } = stream;
+            const { decrypt: _decrypt, decryptKey: _decryptKey, decryptSize: _decryptSize, headers: _headers, ...publicStream } = stream;
             return respond(200, { ...publicStream, url: play.toString() });
         });
         // Audio relay: downloads the file in parallel Range chunks and streams
@@ -238,7 +245,7 @@ export function createApp(env) {
                 if (stream.decrypt === "deezer" && stream.decryptKey) {
                     return await relayDeezerAudio(stream.url, stream.decryptKey, stream.decryptSize, request.headers.get("range"), request.method, contentType);
                 }
-                return await relayAudio(stream.url, request.headers.get("range"), request.method, contentType, relayOptions, backgroundFor.get(request));
+                return await relayAudio(stream.url, request.headers.get("range"), request.method, contentType, relayOptions, backgroundFor.get(request), stream.headers);
             }
             catch (error) {
                 // 503 means "busy, try again": Echo Music then waits and pauses its
@@ -265,6 +272,7 @@ export function createApp(env) {
     registerAddon("/g", createSourceProvider(config, "netease"), manifests.netease);
     registerAddon("/h", createSourceProvider(config, "kuwo"), manifests.kuwo);
     registerAddon("/i", createSourceProvider(config, "kugou"), manifests.kugou);
+    registerAddon("/j", createSourceProvider(config, "muzo"), manifests.muzo);
     return {
         async fetch(request, waitUntil) {
             if (waitUntil)

@@ -35,7 +35,7 @@ export class RacingProvider {
         return source ? source.provider.getStream(upstreamId, quality, atmos) : null;
     }
 }
-export function createRacingProvider(qobuzdl, lastbabe, monochrome, deezer, eljohnzc, instable, netease, kuwo, kugou) {
+export function createRacingProvider(qobuzdl, lastbabe, monochrome, deezer, eljohnzc, instable, netease, kuwo, kugou, muzo) {
     const sources = [
         { name: 'lastbabe', provider: lastbabe },
         { name: 'qobuzdl', provider: qobuzdl },
@@ -54,5 +54,7 @@ export function createRacingProvider(qobuzdl, lastbabe, monochrome, deezer, eljo
         sources.unshift({ name: 'kuwo', provider: kuwo });
     if (kugou)
         sources.unshift({ name: 'kugou', provider: kugou });
+    if (muzo)
+        sources.unshift({ name: 'muzo', provider: muzo });
     return new RacingProvider(sources);
 }

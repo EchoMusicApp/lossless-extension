@@ -82,6 +82,11 @@ const manifests = {
     name: "Kugou Lossless",
     version: "1.0.0",
   },
+  muzo: {
+    id: "com.EchoMusic.qobuz.muzo",
+    name: "Muzo Lossless",
+    version: "1.0.0",
+  },
 } as const;
 
 const SEARCH_CACHE = "public, max-age=30, s-maxage=300, stale-while-revalidate=600";
@@ -184,6 +189,7 @@ export function createApp(env: Env): App {
     const isProxied = (stream: QobuzStream): boolean => {
       if (stream.manifest && stream.manifest !== "none") return false;
       if (stream.decrypt === "deezer") return true;
+      if (stream.headers && Object.keys(stream.headers).length > 0) return true;
       try {
         return config.streamProxyHosts.includes(new URL(stream.url).hostname.toLowerCase());
       } catch {
@@ -268,7 +274,13 @@ export function createApp(env: Env): App {
       );
       play.searchParams.set("quality", quality.toLowerCase());
       if (params.has("atmos")) play.searchParams.set("atmos", atmos);
-      const { decrypt: _decrypt, decryptKey: _decryptKey, decryptSize: _decryptSize, ...publicStream } = stream;
+      const {
+        decrypt: _decrypt,
+        decryptKey: _decryptKey,
+        decryptSize: _decryptSize,
+        headers: _headers,
+        ...publicStream
+      } = stream;
       return respond(200, { ...publicStream, url: play.toString() });
     });
 
@@ -301,6 +313,7 @@ export function createApp(env: Env): App {
           contentType,
           relayOptions,
           backgroundFor.get(request),
+          stream.headers,
         );
       } catch (error) {
         // 503 means "busy, try again": Echo Music then waits and pauses its
@@ -334,6 +347,7 @@ export function createApp(env: Env): App {
   registerAddon("/g", createSourceProvider(config, "netease"), manifests.netease);
   registerAddon("/h", createSourceProvider(config, "kuwo"), manifests.kuwo);
   registerAddon("/i", createSourceProvider(config, "kugou"), manifests.kugou);
+  registerAddon("/j", createSourceProvider(config, "muzo"), manifests.muzo);
 
   return {
     async fetch(request: Request, waitUntil?: WaitUntil): Promise<Response> {

@@ -1,5 +1,7 @@
 import type { Config } from '../config.js';
 import type { QobuzProvider, QobuzStream, QobuzTrack, Quality } from '../types.js';
+import { parseFlacInfo, readLeadingBytes, type FlacInfo } from '../flac.js';
+import { flacTier } from '../quality.js';
 import { UpstreamError } from './http.js';
 
 type RecordValue = Record<string, unknown>;
@@ -155,6 +157,8 @@ export class NeteaseProvider implements QobuzProvider {
     if (!detected) return null;
     // Never label a lossy fallback as lossless.
     if (quality === 'LOSSLESS' && detected.codec !== 'flac') return null;
+    const info = detected.info;
+    const tier = info ? flacTier(info.bitDepth, info.sampleRate) : undefined;
     return {
       url: audioUrl,
       format: detected.codec,
@@ -163,6 +167,8 @@ export class NeteaseProvider implements QobuzProvider {
       manifest: 'none',
       encrypted: false,
       quality: detected.codec === 'flac' ? 'LOSSLESS' : quality,
+      ...(info ? { sampleRate: info.sampleRate, bitDepth: info.bitDepth } : {}),
+      ...(tier ? { tier } : {}),
     };
   }
 
@@ -212,7 +218,7 @@ export class NeteaseProvider implements QobuzProvider {
     } finally { clearTimeout(timeout); }
   }
 
-  private async inspectAudio(url: string): Promise<{ codec: 'flac' | 'mp3' } | null> {
+  private async inspectAudio(url: string): Promise<{ codec: 'flac' | 'mp3'; info?: FlacInfo } | null> {
     let parsed: URL;
     try { parsed = new URL(url); } catch { return null; }
     if (parsed.protocol !== 'https:') return null;
@@ -220,35 +226,19 @@ export class NeteaseProvider implements QobuzProvider {
     const timeout = setTimeout(() => controller.abort(), this.config.requestTimeoutMs);
     try {
       const response = await fetch(parsed, {
-        headers: { Range: 'bytes=0-15', accept: 'audio/*, application/octet-stream;q=0.9, */*;q=0.1' },
+        headers: { Range: 'bytes=0-41', accept: 'audio/*, application/octet-stream;q=0.9, */*;q=0.1' },
         redirect: 'follow',
         signal: controller.signal,
       });
-      if (!response.ok && response.status !== 206) return null;
-      const reader = response.body?.getReader();
-      if (!reader) return null;
-      const chunks: Uint8Array[] = [];
-      let length = 0;
-      try {
-        while (length < 4) {
-          const part = await reader.read();
-          if (part.done) break;
-          chunks.push(part.value);
-          length += part.value.length;
-        }
-      } finally {
-        await reader.cancel().catch(() => undefined);
+      if (!response.ok && response.status !== 206) {
+        await response.body?.cancel();
+        return null;
       }
-      const bytes = new Uint8Array(Math.min(length, 4));
-      let offset = 0;
-      for (const chunk of chunks) {
-        const count = Math.min(chunk.length, bytes.length - offset);
-        bytes.set(chunk.subarray(0, count), offset);
-        offset += count;
-        if (offset >= bytes.length) break;
+      const bytes = await readLeadingBytes(response, 42);
+      if (bytes.length >= 4 && bytes[0] === 0x66 && bytes[1] === 0x4c && bytes[2] === 0x61 && bytes[3] === 0x43) {
+        const info = parseFlacInfo(bytes);
+        return info ? { codec: 'flac', info } : { codec: 'flac' };
       }
-      if (bytes.length >= 4 && bytes[0] === 0x66 && bytes[1] === 0x4c && bytes[2] === 0x61 && bytes[3] === 0x43)
-        return { codec: 'flac' };
       if (bytes.length >= 3 && bytes[0] === 0x49 && bytes[1] === 0x44 && bytes[2] === 0x33)
         return { codec: 'mp3' };
       if (bytes.length >= 2 && bytes[0] === 0xff && (bytes[1] & 0xe0) === 0xe0)

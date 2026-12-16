@@ -1,6 +1,7 @@
 import type { Config } from '../config.js';
 import type { QobuzProvider, QobuzStream, QobuzTrack, Quality } from '../types.js';
 import { UpstreamError } from './http.js';
+import { bestQobuzLossless } from './qobuz-quality.js';
 
 type JsonRecord = Record<string, unknown>;
 
@@ -16,7 +17,14 @@ export class QobuzDlProvider implements QobuzProvider {
   }
 
   async getStream(trackId: string, quality: Quality, _atmos: string): Promise<QobuzStream | null> {
-    const body = await this.request('/api/download-music', { track_id: trackId, quality: qualityId(quality) });
+    if (quality === 'LOSSLESS') {
+      return bestQobuzLossless((qualityId) => this.fetchStream(trackId, qualityId));
+    }
+    return this.fetchStream(trackId, qualityId(quality));
+  }
+
+  private async fetchStream(trackId: string, qualityId: string): Promise<QobuzStream | null> {
+    const body = await this.request('/api/download-music', { track_id: trackId, quality: qualityId });
     const data = isRecord(body) && isRecord(body.data) ? body.data : undefined;
     const url = data && typeof data.url === 'string' ? data.url : undefined;
     if (!url || !/^https:\/\//i.test(url)) return null;
@@ -60,11 +68,9 @@ export class QobuzDlProvider implements QobuzProvider {
 function retryableStatus(status: number): boolean { return status === 408 || status === 425 || status === 429 || status >= 500; }
 function delay(ms: number): Promise<void> { return new Promise(resolve => setTimeout(resolve, ms)); }
 
-function qualityId(quality: Quality): string {
-  // IDs verified from the Qobuz-DL route schema: 27, 7, 6, and 5.
-  // Lossless uses the app default; HIGH/LOW use its MP3 rendition because
-  // this public endpoint exposes no separate low-bitrate contract.
-  if (quality === 'LOSSLESS') return '27';
+function qualityId(_quality: Quality): string {
+  // Lossy requests use the MP3 rendition; LOSSLESS is resolved by
+  // bestQobuzLossless across 27 (24/192), 7 (24/96), and 6 (16/44.1).
   return '5';
 }
 
