@@ -1,5 +1,3 @@
-import { parseFlacInfo, readLeadingBytes } from '../flac.js';
-import { flacTier } from '../quality.js';
 const SEARCH_URL = 'https://search.kuwo.cn/r.s';
 const RESOLVERS = [
     { name: 'kxwa', base: 'https://yy.kxwa.top/lx/api/', kind: 'kxwa' },
@@ -7,6 +5,7 @@ const RESOLVERS = [
     { name: 'nxinxz', base: 'https://music.nxinxz.com/kw.php', kind: 'json' },
 ];
 const TIMEOUT_MS = 8500;
+const FLAC = [0x66, 0x4c, 0x61, 0x43];
 export class KuwoProvider {
     async search(query, _quality, _atmos) {
         const url = new URL(SEARCH_URL);
@@ -92,12 +91,10 @@ export class KuwoProvider {
         });
         try {
             const inspected = await Promise.any(attempts);
-            const tier = flacTier(inspected.bitDepth, inspected.sampleRate);
             return {
                 url: inspected.url, format: 'flac', codec: 'flac', container: 'flac',
                 quality: 'LOSSLESS', manifest: 'none', encrypted: false,
                 sampleRate: inspected.sampleRate, bitDepth: inspected.bitDepth, bitrate: inspected.bitrate,
-                ...(tier ? { tier } : {}),
             };
         }
         catch {
@@ -198,19 +195,41 @@ async function inspectFlac(url, expectedDuration) {
         await response.body?.cancel();
         return null;
     }
-    const bytes = await readLeadingBytes(response, 42);
-    const info = parseFlacInfo(bytes);
-    if (!info)
+    const reader = response.body?.getReader();
+    if (!reader)
         return null;
-    if (expectedDuration && Math.abs(info.duration - expectedDuration) > Math.max(5, expectedDuration * 0.03))
+    const bytes = [];
+    try {
+        while (bytes.length < 42) {
+            const part = await reader.read();
+            if (part.done)
+                break;
+            for (const b of part.value) {
+                bytes.push(b);
+                if (bytes.length === 42)
+                    break;
+            }
+        }
+    }
+    finally {
+        await reader.cancel().catch(() => undefined);
+    }
+    if (bytes.length < 42 || !FLAC.every((b, i) => bytes[i] === b))
+        return null;
+    const packed = (BigInt(bytes[18]) << 56n) | (BigInt(bytes[19]) << 48n) |
+        (BigInt(bytes[20]) << 40n) | (BigInt(bytes[21]) << 32n) |
+        (BigInt(bytes[22]) << 24n) | (BigInt(bytes[23]) << 16n) |
+        (BigInt(bytes[24]) << 8n) | BigInt(bytes[25]);
+    const sampleRate = Number((packed >> 44n) & 0xfffffn);
+    const bitDepth = Number(((packed >> 36n) & 31n) + 1n);
+    const totalSamples = Number(packed & 0xfffffffffn);
+    if (!sampleRate || !totalSamples || ![16, 20, 24, 32].includes(bitDepth))
+        return null;
+    const duration = totalSamples / sampleRate;
+    if (expectedDuration && Math.abs(duration - expectedDuration) > Math.max(5, expectedDuration * 0.03))
         return null;
     const totalBytes = parseTotalBytes(response.headers.get('content-range')) ?? positiveNumber(response.headers.get('content-length'));
-    return {
-        url: finalUrl.toString(),
-        sampleRate: info.sampleRate,
-        bitDepth: info.bitDepth,
-        bitrate: totalBytes ? Math.round(totalBytes * 8 / info.duration / 1000) : undefined,
-    };
+    return { url: finalUrl.toString(), sampleRate, bitDepth, bitrate: totalBytes ? Math.round(totalBytes * 8 / duration / 1000) : undefined };
 }
 function parseTotalBytes(value) {
     const match = value?.match(/\/(\d+)$/);

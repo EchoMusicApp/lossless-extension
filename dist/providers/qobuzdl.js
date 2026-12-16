@@ -1,5 +1,4 @@
 import { UpstreamError } from './http.js';
-import { bestQobuzLossless } from './qobuz-quality.js';
 /** Adapter for the public Qobuz-DL-compatible JSON API. */
 export class QobuzDlProvider {
     config;
@@ -13,13 +12,7 @@ export class QobuzDlProvider {
         return tracks.filter(isRecord).map(toTrack).filter((track) => track !== null);
     }
     async getStream(trackId, quality, _atmos) {
-        if (quality === 'LOSSLESS') {
-            return bestQobuzLossless((qualityId) => this.fetchStream(trackId, qualityId));
-        }
-        return this.fetchStream(trackId, qualityId(quality));
-    }
-    async fetchStream(trackId, qualityId) {
-        const body = await this.request('/api/download-music', { track_id: trackId, quality: qualityId });
+        const body = await this.request('/api/download-music', { track_id: trackId, quality: qualityId(quality) });
         const data = isRecord(body) && isRecord(body.data) ? body.data : undefined;
         const url = data && typeof data.url === 'string' ? data.url : undefined;
         if (!url || !/^https:\/\//i.test(url))
@@ -77,9 +70,12 @@ export class QobuzDlProvider {
 }
 function retryableStatus(status) { return status === 408 || status === 425 || status === 429 || status >= 500; }
 function delay(ms) { return new Promise(resolve => setTimeout(resolve, ms)); }
-function qualityId(_quality) {
-    // Lossy requests use the MP3 rendition; LOSSLESS is resolved by
-    // bestQobuzLossless across 27 (24/192), 7 (24/96), and 6 (16/44.1).
+function qualityId(quality) {
+    // IDs verified from the Qobuz-DL route schema: 27, 7, 6, and 5.
+    // Lossless uses the app default; HIGH/LOW use its MP3 rendition because
+    // this public endpoint exposes no separate low-bitrate contract.
+    if (quality === 'LOSSLESS')
+        return '27';
     return '5';
 }
 function toTrack(raw) {

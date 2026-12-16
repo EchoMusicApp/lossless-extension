@@ -46,7 +46,6 @@ export function createRacingProvider(
   netease?: QobuzProvider,
   kuwo?: QobuzProvider,
   kugou?: QobuzProvider,
-  muzo?: QobuzProvider,
 ): QobuzProvider {
   const sources: Source[] = [
     { name: 'lastbabe', provider: lastbabe },
@@ -59,6 +58,5 @@ export function createRacingProvider(
   if (netease) sources.unshift({ name: 'netease', provider: netease });
   if (kuwo) sources.unshift({ name: 'kuwo', provider: kuwo });
   if (kugou) sources.unshift({ name: 'kugou', provider: kugou });
-  if (muzo) sources.unshift({ name: 'muzo', provider: muzo });
   return new RacingProvider(sources);
 }

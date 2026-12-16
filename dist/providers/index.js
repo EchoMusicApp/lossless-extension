@@ -10,13 +10,12 @@ import { DeezerProvider } from './deezer.js';
 import { NeteaseProvider } from './netease.js';
 import { KuwoProvider } from './kuwo.js';
 import { KugouProvider } from './kugou.js';
-import { MuzoProvider } from './muzo.js';
 import { CircuitBreakerProvider, DEFAULT_BREAKER } from './breaker.js';
 export function createProvider(config) {
     if (config.provider === 'qobuzdl')
         return new QobuzDlProvider(config);
     if (config.provider === 'multi') {
-        return createRacingProvider(guarded(config, 'qobuzdl', new QobuzDlProvider(config)), guarded(config, 'lastbabe', new LastBabeProvider(config)), guarded(config, 'monochrome', new MonochromeProvider(config)), guarded(config, 'deezer', new DeezerProvider(config)), undefined, undefined, guarded(config, 'netease', new NeteaseProvider(config)), guarded(config, 'kuwo', new KuwoProvider()), guarded(config, 'kugou', new KugouProvider()), config.muzoApiKey ? guarded(config, 'muzo', new MuzoProvider(config)) : undefined);
+        return createRacingProvider(guarded(config, 'qobuzdl', new QobuzDlProvider(config)), guarded(config, 'lastbabe', new LastBabeProvider(config)), guarded(config, 'monochrome', new MonochromeProvider(config)), guarded(config, 'deezer', new DeezerProvider(config)), undefined, undefined, guarded(config, 'netease', new NeteaseProvider(config)), guarded(config, 'kuwo', new KuwoProvider()), guarded(config, 'kugou', new KugouProvider()));
     }
     if (config.provider === 'http')
         return new HttpQobuzProvider(config);
@@ -56,8 +55,6 @@ function createUnguardedSource(config, source) {
         return new KuwoProvider();
     if (source === 'kugou')
         return new KugouProvider();
-    if (source === 'muzo')
-        return new MuzoProvider(config);
     if (source === 'eljohnzc')
         return new RemoteAddonProvider(config, config.eljohnzcBaseUrl);
     if (source === 'instable')

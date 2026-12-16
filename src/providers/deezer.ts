@@ -2,7 +2,6 @@ import { createHash } from "node:crypto";
 import type { Config } from "../config.js";
 import type { QobuzProvider, QobuzStream, QobuzTrack, Quality } from "../types.js";
 import { UpstreamError } from "./http.js";
-import { flacTier } from "../quality.js";
 
 type RecordValue = Record<string, unknown>;
 
@@ -33,24 +32,16 @@ export class DeezerProvider implements QobuzProvider {
     if (!/^\d+$/.test(trackId)) return null;
     const formatSets: string[][] =
       quality === "LOSSLESS"
-        ? [["FLAC_24"], ["FLAC"], ["MP3_320"]]
+        ? [["FLAC"], ["MP3_320"]]
         : quality === "HIGH"
           ? [["MP3_320"]]
           : [["MP3_128"], ["MP3_320"]];
-    let lastError: unknown;
     for (const formats of formatSets) {
-      let media: RecordValue | null;
-      try {
-        media = await this.requestMedia(trackId, formats);
-      } catch (error) {
-        lastError = error;
-        continue;
-      }
+      const media = await this.requestMedia(trackId, formats);
       if (!media) continue;
       const stream = toStream(media, trackId, quality);
       if (stream) return stream;
     }
-    if (lastError) throw lastError;
     return null;
   }
 
@@ -142,17 +133,11 @@ function toStream(media: RecordValue, trackId: string, quality: Quality): QobuzS
   }
   if (!streamUrl) return null;
   const rawFormat = typeof media.format === "string" ? media.format.toUpperCase() : "";
-  const isFlac24 = rawFormat === "FLAC_24";
-  const isFlac = rawFormat === "FLAC" || isFlac24;
+  const isFlac = rawFormat === "FLAC" || rawFormat === "FLAC_24";
   const cipher = isRecord(media.cipher) && typeof media.cipher.type === "string" ? media.cipher.type : "";
   const size = typeof media.filesize === "number" && media.filesize > 0 ? media.filesize : undefined;
   if (cipher !== "BF_CBC_STRIPE" || !size) return null;
   const bitrate = rawFormat === "MP3_320" ? 320000 : rawFormat === "MP3_128" ? 128000 : undefined;
-  const bitDepth = isFlac24 ? 24 : rawFormat === "FLAC" ? 16 : positiveNumber(media.bit_depth ?? media.bitDepth);
-  const sampleRate = positiveNumber(
-    media.sample_rate ?? media.sampleRate ?? media.sampleRateHz ?? media.sampling_rate,
-  );
-  const tier = isFlac ? flacTier(bitDepth, sampleRate) : undefined;
   return {
     url: streamUrl,
     format: isFlac ? "flac" : "mp3",
@@ -162,9 +147,6 @@ function toStream(media: RecordValue, trackId: string, quality: Quality): QobuzS
     manifest: "none",
     encrypted: false,
     bitrate,
-    ...(bitDepth !== undefined ? { bitDepth } : {}),
-    ...(sampleRate !== undefined ? { sampleRate } : {}),
-    ...(tier ? { tier } : {}),
     decrypt: "deezer",
     decryptKey: deezerKey(trackId),
     decryptSize: size,
@@ -178,11 +160,6 @@ function deezerKey(trackId: string): string {
     key += String.fromCharCode(md5.charCodeAt(i) ^ md5.charCodeAt(i + 16) ^ BLOWFISH_SECRET.charCodeAt(i));
   }
   return key;
-}
-
-function positiveNumber(value: unknown): number | undefined {
-  const number = typeof value === "string" ? Number(value) : value;
-  return typeof number === "number" && Number.isFinite(number) && number > 0 ? number : undefined;
 }
 
 function isRecord(value: unknown): value is RecordValue {

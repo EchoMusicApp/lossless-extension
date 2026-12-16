@@ -247,7 +247,6 @@ function fromCache(
   contentType: string,
   options: RelayOptions,
   waitUntil: WaitUntil | undefined,
-  upstreamHeaders?: Record<string, string>,
 ): Response {
   const length = end - start + 1;
   let pos = start;
@@ -267,7 +266,7 @@ function fromCache(
             controller.enqueue(piece);
             return;
           }
-          const rest = await relay(url, `bytes=${pos}-${end}`, "GET", contentType, options, waitUntil, false, upstreamHeaders);
+          const rest = await relay(url, `bytes=${pos}-${end}`, "GET", contentType, options, waitUntil, false);
           if (rest.status !== 206 || !rest.body) throw new RelayError(502, `relay of ${pos}-${end}: ${rest.status}`);
           tail = rest.body.getReader();
         }
@@ -312,9 +311,8 @@ export async function relayAudio(
   contentType: string,
   options: RelayOptions = DEFAULT_RELAY_OPTIONS,
   waitUntil?: WaitUntil,
-  upstreamHeaders?: Record<string, string>,
 ): Promise<Response> {
-  return relay(url, rangeHeader, method, contentType, options, waitUntil, true, upstreamHeaders);
+  return relay(url, rangeHeader, method, contentType, options, waitUntil, true);
 }
 
 async function relay(
@@ -325,7 +323,6 @@ async function relay(
   options: RelayOptions,
   waitUntil: WaitUntil | undefined,
   useCache: boolean,
-  upstreamHeaders?: Record<string, string>,
 ): Promise<Response> {
   const parsed = parseRange(rangeHeader);
   // `abort` stops the bulk of the transfer when the player hangs up; `keep`
@@ -337,7 +334,7 @@ async function relay(
     keep.abort();
   };
   const background: Array<Promise<unknown>> = [];
-  const baseHeaders: HeadersInit = { accept: "*/*", ...upstreamHeaders };
+  const baseHeaders: HeadersInit = { accept: "*/*" };
   const get = (range: string | undefined, signal: AbortSignal) =>
     fetch(url, { headers: range ? { ...baseHeaders, range } : baseHeaders, signal });
 
@@ -356,7 +353,7 @@ async function relay(
     known === undefined ? parsed?.end : Math.min(parsed?.end ?? known - 1, known - 1);
 
   if (useCache && method === "GET" && parsed && known !== undefined && findSpan(url, start, true))
-    return fromCache(url, start, wantedEnd!, known, contentType, options, waitUntil, upstreamHeaders);
+    return fromCache(url, start, wantedEnd!, known, contentType, options, waitUntil);
 
   // Initial chunks: first, 2x, 4x, 8x, 16x, 16x of `firstChunk`, launched
   // together before the file size is known (chunks past the end come back

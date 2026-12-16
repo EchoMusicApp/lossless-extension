@@ -1,7 +1,5 @@
 export type Quality = 'LOSSLESS' | 'HIGH' | 'LOW';
 
-export type FlacTier = 'ULTRA_HIRES' | 'HIRES' | 'HIGH_RESOLUTION' | 'LOSSLESS';
-
 export interface QobuzTrack {
   upstreamId: string;
   title: string;
@@ -26,12 +24,10 @@ export interface QobuzStream {
   sampleRate?: number;
   bitDepth?: number;
   bitrate?: number;
-  tier?: FlacTier;
   audioMode?: string;
   decrypt?: 'deezer';
   decryptKey?: string;
   decryptSize?: number;
-  headers?: Record<string, string>;
 }
 
 export interface QobuzProvider {

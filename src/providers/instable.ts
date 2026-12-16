@@ -1,7 +1,6 @@
 import type { Config } from '../config.js';
 import type { QobuzProvider, QobuzStream, QobuzTrack, Quality } from '../types.js';
 import { UpstreamError } from './http.js';
-import { bestQobuzLossless } from './qobuz-quality.js';
 
 type RecordValue = Record<string, unknown>;
 
@@ -16,18 +15,11 @@ export class InstableProvider implements QobuzProvider {
   }
 
   async getStream(trackId: string, quality: Quality, _atmos: string): Promise<QobuzStream | null> {
-    if (quality === 'LOSSLESS') {
-      return bestQobuzLossless((qualityId) => this.fetchStream(trackId, qualityId, quality));
-    }
-    return this.fetchStream(trackId, qualityId(quality), quality);
-  }
-
-  private async fetchStream(trackId: string, qualityId: string, quality: Quality): Promise<QobuzStream | null> {
-    const body = await this.request(`/api/player/stream/${encodeURIComponent(trackId)}`, { quality: qualityId });
+    const body = await this.request(`/api/player/stream/${encodeURIComponent(trackId)}`, { quality: qualityId(quality) });
     if (!isRecord(body) || typeof body.url !== 'string' || !/^https:\/\//i.test(body.url)) return null;
     return {
       url: body.url,
-      format: mimeFormat(body.mimeType) ?? 'flac',
+      format: mimeFormat(body.mimeType),
       quality: typeof body.quality === 'number' ? String(body.quality) : quality,
       manifest: 'none',
       encrypted: false,
@@ -94,7 +86,7 @@ function toTrack(raw: RecordValue): QobuzTrack | null {
   };
 }
 
-function qualityId(_quality: Quality): string { return '5'; }
+function qualityId(quality: Quality): string { return quality === 'LOSSLESS' ? '27' : '5'; }
 function mimeFormat(value: unknown): string | undefined { return typeof value === 'string' ? value.split('/').pop() : undefined; }
 function isRecord(value: unknown): value is RecordValue { return typeof value === 'object' && value !== null; }
 function retryable(status: number): boolean { return status === 408 || status === 425 || status === 429 || status >= 500; }

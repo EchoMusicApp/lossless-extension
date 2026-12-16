@@ -177,7 +177,7 @@ async function collect(stream) {
  * Answers a range that starts inside the seek cache: cached bytes first,
  * then (only if the player keeps reading) a relay from where they end.
  */
-function fromCache(url, start, end, total, contentType, options, waitUntil, upstreamHeaders) {
+function fromCache(url, start, end, total, contentType, options, waitUntil) {
     const length = end - start + 1;
     let pos = start;
     let tail;
@@ -196,7 +196,7 @@ function fromCache(url, start, end, total, contentType, options, waitUntil, upst
                         controller.enqueue(piece);
                         return;
                     }
-                    const rest = await relay(url, `bytes=${pos}-${end}`, "GET", contentType, options, waitUntil, false, upstreamHeaders);
+                    const rest = await relay(url, `bytes=${pos}-${end}`, "GET", contentType, options, waitUntil, false);
                     if (rest.status !== 206 || !rest.body)
                         throw new RelayError(502, `relay of ${pos}-${end}: ${rest.status}`);
                     tail = rest.body.getReader();
@@ -236,10 +236,10 @@ function fromCache(url, start, end, total, contentType, options, waitUntil, upst
  * player gets audio quickly, and later chunks grow to amortise per-request
  * latency. Resolves once the first chunk's headers arrive; the body streams.
  */
-export async function relayAudio(url, rangeHeader, method, contentType, options = DEFAULT_RELAY_OPTIONS, waitUntil, upstreamHeaders) {
-    return relay(url, rangeHeader, method, contentType, options, waitUntil, true, upstreamHeaders);
+export async function relayAudio(url, rangeHeader, method, contentType, options = DEFAULT_RELAY_OPTIONS, waitUntil) {
+    return relay(url, rangeHeader, method, contentType, options, waitUntil, true);
 }
-async function relay(url, rangeHeader, method, contentType, options, waitUntil, useCache, upstreamHeaders) {
+async function relay(url, rangeHeader, method, contentType, options, waitUntil, useCache) {
     const parsed = parseRange(rangeHeader);
     // `abort` stops the bulk of the transfer when the player hangs up; `keep`
     // covers the requests that fill the seek cache, which run to completion.
@@ -250,7 +250,7 @@ async function relay(url, rangeHeader, method, contentType, options, waitUntil, 
         keep.abort();
     };
     const background = [];
-    const baseHeaders = { accept: "*/*", ...upstreamHeaders };
+    const baseHeaders = { accept: "*/*" };
     const get = (range, signal) => fetch(url, { headers: range ? { ...baseHeaders, range } : baseHeaders, signal });
     // Ranges we don't split go straight through as one request.
     if (parsed === "passthrough")
@@ -265,7 +265,7 @@ async function relay(url, rangeHeader, method, contentType, options, waitUntil, 
     }
     const wantedEnd = known === undefined ? parsed?.end : Math.min(parsed?.end ?? known - 1, known - 1);
     if (useCache && method === "GET" && parsed && known !== undefined && findSpan(url, start, true))
-        return fromCache(url, start, wantedEnd, known, contentType, options, waitUntil, upstreamHeaders);
+        return fromCache(url, start, wantedEnd, known, contentType, options, waitUntil);
     // Initial chunks: first, 2x, 4x, 8x, 16x, 16x of `firstChunk`, launched
     // together before the file size is known (chunks past the end come back
     // 416 and count as empty).

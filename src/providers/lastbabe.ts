@@ -2,8 +2,6 @@ import { createHash } from 'node:crypto';
 import type { Config } from '../config.js';
 import type { QobuzProvider, QobuzStream, QobuzTrack, Quality } from '../types.js';
 import { UpstreamError } from './http.js';
-import { probeFlac } from '../flac.js';
-import { attachFlacInfo } from '../quality.js';
 
 export class LastBabeProvider implements QobuzProvider {
   constructor(private readonly config: Config) {}
@@ -20,7 +18,7 @@ export class LastBabeProvider implements QobuzProvider {
   async getStream(trackId: string, quality: Quality, _atmos: string): Promise<QobuzStream | null> {
     const body = await this.request(`/stream/${encodeURIComponent(trackId)}`, { quality });
     if (!isRecord(body) || typeof body.url !== 'string' || !/^https:\/\//i.test(body.url)) return null;
-    const stream: QobuzStream = {
+    return {
       url: body.url,
       format: stringValue(body.format),
       quality: stringValue(body.quality) ?? quality,
@@ -28,20 +26,7 @@ export class LastBabeProvider implements QobuzProvider {
       container: stringValue(body.container),
       manifest: body.manifest === 'hls' || body.manifest === 'dash' ? body.manifest : 'none',
       encrypted: body.encrypted === true,
-      sampleRate: numberValue(body.sampleRate ?? body.sample_rate),
-      bitDepth: numberValue(body.bitDepth ?? body.bit_depth),
-      bitrate: numberValue(body.bitrate),
     };
-    if (
-      quality === 'LOSSLESS' &&
-      stream.encrypted !== true &&
-      (stream.manifest ?? 'none') === 'none' &&
-      (!stream.format || stream.format.toLowerCase() === 'flac') &&
-      (stream.sampleRate === undefined || stream.bitDepth === undefined)
-    ) {
-      return attachFlacInfo(stream, (await probeFlac(stream.url)) ?? undefined);
-    }
-    return stream;
   }
 
   private async request(path: string, params: Record<string, string>): Promise<unknown> {
@@ -132,6 +117,5 @@ function toTrack(raw: Record<string, unknown>): QobuzTrack | null {
 
 function isRecord(value: unknown): value is Record<string, unknown> { return typeof value === 'object' && value !== null; }
 function stringValue(value: unknown): string | undefined { return typeof value === 'string' ? value : undefined; }
-function numberValue(value: unknown): number | undefined { return typeof value === 'number' && Number.isFinite(value) && value > 0 ? value : undefined; }
 function retryable(status: number): boolean { return status === 408 || status === 425 || status === 429 || status >= 500; }
 function delay(ms: number): Promise<void> { return new Promise(resolve => setTimeout(resolve, ms)); }
