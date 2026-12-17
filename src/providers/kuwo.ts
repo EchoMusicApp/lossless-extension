@@ -30,20 +30,24 @@ export class KuwoProvider implements QobuzProvider {
     const seen = new Set<string>();
     return parsed.abslist.flatMap((row): QobuzTrack[] => {
       if (!isRecord(row)) return [];
-      const dcId = stringValue(row.DC_TARGETID);
-      const rid = stringValue(row.MUSICRID)?.replace(/^MUSIC_/i, '');
-      // Kuwo's DC_TARGETID is the ID expected by its lossless resolver; MUSICRID is a fallback.
-      const id = dcId && dcId !== '0' ? dcId : rid;
+      const rawDcId = stringValue(row.DC_TARGETID);
+      const dcId = rawDcId && rawDcId !== '0' ? rawDcId : undefined;
+      const musicRid = stringValue(row.MUSICRID)?.replace(/^MUSIC_/i, '');
+      // The LX resolver expects DC_TARGETID (songmid), while the JSON mirrors
+      // expect the numeric MUSICRID. Preserve both instead of reusing one ID.
+      const resolverId = dcId ?? musicRid;
       const title = stringValue(row.SONGNAME) ?? stringValue(row.NAME);
       const formats = stringValue(row.FORMATS) ?? '';
       const minfo = stringValue(row.MINFO) ?? '';
-      if (!id || !/^\w[\w-]{0,127}$/.test(id) || !title || seen.has(id)) return [];
+      if (!resolverId || !/^\w[\w-]{0,127}$/.test(resolverId) ||
+          (musicRid !== undefined && !/^\w[\w-]{0,127}$/.test(musicRid)) ||
+          !title || seen.has(resolverId)) return [];
       if (!/\b(?:AL|HIR|EX)?FLAC\b/i.test(formats) && !/format:flac/i.test(minfo)) return [];
-      seen.add(id);
+      seen.add(resolverId);
       const duration = positiveNumber(row.DURATION);
       const artwork = kuwoArtwork(row.web_albumpic_short) ?? kuwoArtwork(row.hts_MVPIC) ?? kuwoArtwork(row.albumpic) ?? kuwoArtwork(row.pic);
       return [{
-        upstreamId: 'kuwo:' + id + (duration ? ':' + duration : ''),
+        upstreamId: 'kuwo:' + (dcId ?? '') + ':' + (musicRid ?? '') + ':' + (duration ?? ''),
         title: cleanKuwoTitle(title), artist: cleanKuwoArtist(stringValue(row.ARTIST) ?? 'Kuwo'),
         album: cleanKuwoTitle(stringValue(row.ALBUM) ?? ''), duration, artworkURL: artwork,
         format: 'FLAC', audioQuality: 'LOSSLESS',
@@ -53,19 +57,25 @@ export class KuwoProvider implements QobuzProvider {
 
   async getStream(trackId: string, _quality: Quality, _atmos: string): Promise<QobuzStream | null> {
     if (!trackId.startsWith('kuwo:')) return null;
-    const [id, durationPart] = trackId.slice(5).split(':');
-    const expectedDuration = positiveNumber(durationPart);
-    if (!/^\w[\w-]{0,127}$/.test(id)) return null;
+    const parts = trackId.slice(5).split(':');
+    // New IDs carry both Kuwo identifiers. Continue accepting IDs issued by
+    // earlier Worker versions (kuwo:<id>[:<duration>]).
+    const legacy = parts.length <= 2;
+    const dcId = legacy ? parts[0] : (parts[0] || parts[1]);
+    const musicRid = legacy ? parts[0] : (parts[1] || parts[0]);
+    const expectedDuration = positiveNumber(legacy ? parts[1] : parts[2]);
+    if (!dcId || !/^\w[\w-]{0,127}$/.test(dcId) ||
+        !musicRid || !/^\w[\w-]{0,127}$/.test(musicRid)) return null;
 
     // Race independent resolvers. A slow or dead mirror must not block the others.
     const attempts = RESOLVERS.map(async resolver => {
       const endpoint = new URL(resolver.base);
       if (resolver.kind === 'kxwa') {
         endpoint.searchParams.set('source', 'kw');
-        endpoint.searchParams.set('songmid', id);
+        endpoint.searchParams.set('songmid', dcId);
         endpoint.searchParams.set('quality', 'flac');
       } else {
-        endpoint.searchParams.set('id', id);
+        endpoint.searchParams.set('id', musicRid);
         endpoint.searchParams.set('level', 'lossless');
         endpoint.searchParams.set('type', 'json');
       }
