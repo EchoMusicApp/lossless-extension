@@ -197,7 +197,7 @@ export function createApp(env: Env): App {
         {
           ...manifest,
           resources: ["search", "stream"],
-          allowDownloads: 0,
+          allowDownloads: 1,
           settings: [
             {
               key: "quality",
