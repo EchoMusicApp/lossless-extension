@@ -7,6 +7,7 @@ import { AppError, badRequest, notFound } from "./errors.js";
 import { normalizeTrack, streamResponse, upstreamIdFromPublicId, } from "./normalize.js";
 import { createProvider, createSourceProvider } from "./providers/index.js";
 import { relayAudio, RelayError, DEFAULT_RELAY_OPTIONS } from "./relay.js";
+import { relayDeezerAudio } from "./deezer-relay.js";
 // The waitUntil of the request being handled, for handlers that start
 // background work (the relay keeps filling its seek cache after a cancel).
 const backgroundFor = new WeakMap();
@@ -40,6 +41,21 @@ const manifests = {
     instable: {
         id: "com.EchoMusic.qobuz.instable",
         name: "Instable Lossless",
+        version: "1.0.0",
+    },
+    netease: {
+        id: "com.EchoMusic.qobuz.netease",
+        name: "NetEase Lossless",
+        version: "1.0.0",
+    },
+    kuwo: {
+        id: "com.EchoMusic.qobuz.kuwo",
+        name: "Kuwo Lossless",
+        version: "1.0.0",
+    },
+    kugou: {
+        id: "com.EchoMusic.qobuz.kugou",
+        name: "Kugou Lossless",
         version: "1.0.0",
     },
 };
@@ -103,7 +119,7 @@ export function createApp(env) {
             catch {
                 throw notFound("track not found");
             }
-            if (!/^qobuz_[A-Za-z0-9_-]{10,120}$/.test(id))
+            if (!/^qobuz_[A-Za-z0-9_-]{10,1024}$/.test(id))
                 throw notFound("track not found");
             const key = `${id}\u0000${quality}\u0000${atmos}`;
             const cached = streamCache.get(key);
@@ -128,6 +144,8 @@ export function createApp(env) {
         const isProxied = (stream) => {
             if (stream.manifest && stream.manifest !== "none")
                 return false;
+            if (stream.decrypt === "deezer")
+                return true;
             try {
                 return config.streamProxyHosts.includes(new URL(stream.url).hostname.toLowerCase());
             }
@@ -201,7 +219,8 @@ export function createApp(env) {
             play.searchParams.set("quality", quality.toLowerCase());
             if (params.has("atmos"))
                 play.searchParams.set("atmos", atmos);
-            return respond(200, { ...stream, url: play.toString() });
+            const { decrypt: _decrypt, decryptKey: _decryptKey, decryptSize: _decryptSize, ...publicStream } = stream;
+            return respond(200, { ...publicStream, url: play.toString() });
         });
         // Audio relay: downloads the file in parallel Range chunks and streams
         // them in order (see relay.ts), because the upstream caps each
@@ -214,8 +233,12 @@ export function createApp(env) {
             if (!isProxied(stream))
                 throw notFound("track not available");
             const format = (stream.format ?? stream.container ?? "").toLowerCase();
+            const contentType = AUDIO_TYPES[format] ?? "application/octet-stream";
             try {
-                return await relayAudio(stream.url, request.headers.get("range"), request.method, AUDIO_TYPES[format] ?? "application/octet-stream", relayOptions, backgroundFor.get(request));
+                if (stream.decrypt === "deezer" && stream.decryptKey) {
+                    return await relayDeezerAudio(stream.url, stream.decryptKey, stream.decryptSize, request.headers.get("range"), request.method, contentType);
+                }
+                return await relayAudio(stream.url, request.headers.get("range"), request.method, contentType, relayOptions, backgroundFor.get(request));
             }
             catch (error) {
                 // 503 means "busy, try again": Echo Music then waits and pauses its
@@ -239,6 +262,9 @@ export function createApp(env) {
     registerAddon("/d", createSourceProvider(config, "deezer"), manifests.deezer);
     registerAddon("/e", createSourceProvider(config, "eljohnzc"), manifests.eljohnzc);
     registerAddon("/f", createSourceProvider(config, "instable"), manifests.instable);
+    registerAddon("/g", createSourceProvider(config, "netease"), manifests.netease);
+    registerAddon("/h", createSourceProvider(config, "kuwo"), manifests.kuwo);
+    registerAddon("/i", createSourceProvider(config, "kugou"), manifests.kugou);
     return {
         async fetch(request, waitUntil) {
             if (waitUntil)

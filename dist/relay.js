@@ -65,7 +65,7 @@ const CONTENT_RANGE = /^bytes (\d+)-(\d+)\/(\d+|\*)$/i;
  * treats a FLAC without a known length as unseekable and restarts the song
  * from the beginning on every seek. Node keeps the header as is.
  */
-function withLength(body, length) {
+export function withLength(body, length) {
     const Fixed = globalThis
         .FixedLengthStream;
     return Fixed ? body.pipeThrough(new Fixed(length)) : body;

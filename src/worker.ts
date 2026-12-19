@@ -2,6 +2,10 @@
 // Config comes from wrangler.toml [vars] and secrets (`wrangler secret put`).
 import { createApp, type App } from "./app.js";
 import type { Env } from "./config.js";
+import blowfishWasm from "./providers/blowfish.wasm";
+import { setBlowfishWasmModule } from "./providers/blowfish.js";
+
+setBlowfishWasmModule(blowfishWasm);
 
 // One app per isolate; rebuilt only if the env object changes (e.g. new deploy).
 const apps = new WeakMap<object, App>();

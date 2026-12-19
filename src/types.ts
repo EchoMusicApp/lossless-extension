@@ -25,6 +25,9 @@ export interface QobuzStream {
   bitDepth?: number;
   bitrate?: number;
   audioMode?: string;
+  decrypt?: 'deezer';
+  decryptKey?: string;
+  decryptSize?: number;
 }
 
 export interface QobuzProvider {

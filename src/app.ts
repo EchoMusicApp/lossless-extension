@@ -11,6 +11,7 @@ import {
 } from "./normalize.js";
 import { createProvider, createSourceProvider } from "./providers/index.js";
 import { relayAudio, RelayError, type RelayOptions, DEFAULT_RELAY_OPTIONS } from "./relay.js";
+import { relayDeezerAudio } from "./deezer-relay.js";
 import type { QobuzProvider, QobuzStream, Quality, PublicTrack } from "./types.js";
 
 type Handler = (
@@ -64,6 +65,21 @@ const manifests = {
   instable: {
     id: "com.EchoMusic.qobuz.instable",
     name: "Instable Lossless",
+    version: "1.0.0",
+  },
+  netease: {
+    id: "com.EchoMusic.qobuz.netease",
+    name: "NetEase Lossless",
+    version: "1.0.0",
+  },
+  kuwo: {
+    id: "com.EchoMusic.qobuz.kuwo",
+    name: "Kuwo Lossless",
+    version: "1.0.0",
+  },
+  kugou: {
+    id: "com.EchoMusic.qobuz.kugou",
+    name: "Kugou Lossless",
     version: "1.0.0",
   },
 } as const;
@@ -146,7 +162,7 @@ export function createApp(env: Env): App {
       } catch {
         throw notFound("track not found");
       }
-      if (!/^qobuz_[A-Za-z0-9_-]{10,120}$/.test(id))
+      if (!/^qobuz_[A-Za-z0-9_-]{10,1024}$/.test(id))
         throw notFound("track not found");
       const key = `${id}\u0000${quality}\u0000${atmos}`;
       const cached = streamCache.get(key);
@@ -167,6 +183,7 @@ export function createApp(env: Env): App {
 
     const isProxied = (stream: QobuzStream): boolean => {
       if (stream.manifest && stream.manifest !== "none") return false;
+      if (stream.decrypt === "deezer") return true;
       try {
         return config.streamProxyHosts.includes(new URL(stream.url).hostname.toLowerCase());
       } catch {
@@ -180,7 +197,7 @@ export function createApp(env: Env): App {
         {
           ...manifest,
           resources: ["search", "stream"],
-          allowDownloads: 0,
+          allowDownloads: 1,
           settings: [
             {
               key: "quality",
@@ -251,7 +268,8 @@ export function createApp(env: Env): App {
       );
       play.searchParams.set("quality", quality.toLowerCase());
       if (params.has("atmos")) play.searchParams.set("atmos", atmos);
-      return respond(200, { ...stream, url: play.toString() });
+      const { decrypt: _decrypt, decryptKey: _decryptKey, decryptSize: _decryptSize, ...publicStream } = stream;
+      return respond(200, { ...publicStream, url: play.toString() });
     });
 
     // Audio relay: downloads the file in parallel Range chunks and streams
@@ -264,12 +282,23 @@ export function createApp(env: Env): App {
       const { stream } = await resolveStream(rawId, quality, atmos);
       if (!isProxied(stream)) throw notFound("track not available");
       const format = (stream.format ?? stream.container ?? "").toLowerCase();
+      const contentType = AUDIO_TYPES[format] ?? "application/octet-stream";
       try {
+        if (stream.decrypt === "deezer" && stream.decryptKey) {
+          return await relayDeezerAudio(
+            stream.url,
+            stream.decryptKey,
+            stream.decryptSize,
+            request.headers.get("range"),
+            request.method,
+            contentType,
+          );
+        }
         return await relayAudio(
           stream.url,
           request.headers.get("range"),
           request.method,
-          AUDIO_TYPES[format] ?? "application/octet-stream",
+          contentType,
           relayOptions,
           backgroundFor.get(request),
         );
@@ -302,6 +331,9 @@ export function createApp(env: Env): App {
   registerAddon("/d", createSourceProvider(config, "deezer"), manifests.deezer);
   registerAddon("/e", createSourceProvider(config, "eljohnzc"), manifests.eljohnzc);
   registerAddon("/f", createSourceProvider(config, "instable"), manifests.instable);
+  registerAddon("/g", createSourceProvider(config, "netease"), manifests.netease);
+  registerAddon("/h", createSourceProvider(config, "kuwo"), manifests.kuwo);
+  registerAddon("/i", createSourceProvider(config, "kugou"), manifests.kugou);
 
   return {
     async fetch(request: Request, waitUntil?: WaitUntil): Promise<Response> {
