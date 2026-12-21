@@ -135,7 +135,7 @@ curl -i "http://localhost:8787/stream/<track_id>?quality=LOSSLESS"
 
 | Variable | Default | Meaning |
 |---|---|---|
-| `STREAM_PROXY_HOSTS` | `tracks.monochrome.st` | Comma-separated hosts to relay; `""` or `none` turns the relay off |
+| `STREAM_PROXY_HOSTS` | `tracks.monochrome.st` (`*` in `wrangler.toml`) | Comma-separated hosts to relay; `*` relays every provider (needed for Android to play non-Monochrome sources smoothly); `""` or `none` turns the relay off |
 | `STREAM_PARALLEL` | `6` | Concurrent upstream requests per song (max 6, the Workers connection limit) |
 | `STREAM_MAX_SUBREQUESTS` | `45` | Upstream requests per response; keep under 50 on the Workers free plan |
 

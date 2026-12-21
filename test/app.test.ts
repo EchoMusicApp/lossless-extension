@@ -106,3 +106,11 @@ test('backend 4xx on search becomes 502, favicon is 204', async () => {
   }
   assert.equal((await call('/favicon.ico')).status, 204);
 });
+
+test('STREAM_PROXY_HOSTS="*" relays every provider host', async () => {
+  const { publicId } = await import('../src/normalize.js');
+  const all = createApp({ QOBUZ_PROVIDER: 'stub', QOBUZ_ID_SECRET: 'test-secret', STREAM_PROXY_HOSTS: '*' });
+  const id = publicId({ upstreamId: '42', title: 't' }, 'test-secret');
+  const body = await (await all.fetch(new Request(`https://example.test/c/stream/${id}`))).json() as { url: string };
+  assert.match(body.url, /^https:\/\/example\.test\/c\/play\//);
+});

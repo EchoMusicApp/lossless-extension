@@ -31,3 +31,10 @@ test('rejects encrypted or non-HTTPS streams', () => {
   assert.throws(() => streamResponse({ url: 'https://cdn.example/a.flac', encrypted: true }, 'LOSSLESS'));
   assert.throws(() => streamResponse({ url: 'http://cdn.example/a.flac' }, 'LOSSLESS'));
 });
+
+test('streamResponse names a format the provider left out', async () => {
+  const { streamResponse } = await import('../src/normalize.js');
+  assert.equal(streamResponse({ url: 'https://cdn.test/a/song.FLAC?sig=1' }, 'LOSSLESS').format, 'flac');
+  assert.equal(streamResponse({ url: 'https://cdn.test/a/song', codec: 'ALAC' }, 'LOSSLESS').format, 'alac');
+  assert.equal(streamResponse({ url: 'https://cdn.test/a/song' }, 'LOSSLESS').format, undefined);
+});

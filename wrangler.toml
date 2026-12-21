@@ -12,8 +12,12 @@ workers_dev = true
 [observability]
 enabled = true
 
+# Relay every provider through this worker, not only Monochrome: Echo Music on
+# Android streams a direct upstream URL over a single connection, which most
+# provider CDNs pace below hi-res FLAC. "" turns the relay off.
+[vars]
+STREAM_PROXY_HOSTS = "*"
 # Non-secret overrides (all optional - defaults live in src/config.ts).
-# [vars]
 # QOBUZ_PROVIDER = "multi"
 # CACHE_TTL_SECONDS = "300"
 # REQUEST_TIMEOUT_MS = "6000"
