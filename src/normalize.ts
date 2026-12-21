@@ -62,7 +62,7 @@ export function streamResponse(
     throw new Error("stream is not an openable HTTPS rendition");
   try {
     const host = new URL(stream.url).hostname.toLowerCase();
-    if (host.endsWith("arcod.xyz") || host.endsWith("deplexo.com")) {
+    if (host.endsWith("deplexo.com")) {
       throw new Error("stream upstream host is unavailable");
     }
   } catch (e) {

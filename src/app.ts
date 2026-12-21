@@ -64,7 +64,7 @@ const manifests = {
   },
   instable: {
     id: "com.EchoMusic.qobuz.instable",
-    name: "Instable Lossless",
+    name: "Arcod Hi-Res Lossless",
     version: "1.0.0",
   },
   netease: {
@@ -204,7 +204,10 @@ export function createApp(env: Env): App {
               type: "select",
               default: "lossless",
               options: [
-                { label: "Lossless", value: "lossless" },
+                {
+                  label: "FLAC 24-bit (Hi-Res Lossless Audio)",
+                  value: "lossless",
+                },
                 { label: "High", value: "high" },
                 { label: "Low", value: "low" },
               ],

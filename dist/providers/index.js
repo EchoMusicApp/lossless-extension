@@ -15,7 +15,7 @@ export function createProvider(config) {
     if (config.provider === 'qobuzdl')
         return new QobuzDlProvider(config);
     if (config.provider === 'multi') {
-        return createRacingProvider(guarded(config, 'qobuzdl', new QobuzDlProvider(config)), guarded(config, 'lastbabe', new LastBabeProvider(config)), guarded(config, 'monochrome', new MonochromeProvider(config)), guarded(config, 'deezer', new DeezerProvider(config)), undefined, undefined, guarded(config, 'netease', new NeteaseProvider(config)), guarded(config, 'kuwo', new KuwoProvider()), guarded(config, 'kugou', new KugouProvider()));
+        return createRacingProvider(guarded(config, 'qobuzdl', new QobuzDlProvider(config)), guarded(config, 'lastbabe', new LastBabeProvider(config)), guarded(config, 'monochrome', new MonochromeProvider(config)), guarded(config, 'deezer', new DeezerProvider(config)), undefined, guarded(config, 'instable', new InstableProvider(config)), guarded(config, 'netease', new NeteaseProvider(config)), guarded(config, 'kuwo', new KuwoProvider()), guarded(config, 'kugou', new KugouProvider()));
     }
     if (config.provider === 'http')
         return new HttpQobuzProvider(config);

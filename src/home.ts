@@ -309,7 +309,7 @@ footer {
   <!-- Hero -->
   <section class="hero">
     <h1>Your music,<br>without compromise.</h1>
-    <p class="hero-sub">Lossless FLAC audio streamed in real time — no storage, no sign-in, six providers racing for the best result.</p>
+    <p class="hero-sub">FLAC 24-bit Hi-Res Lossless audio streamed in real time — no storage, no sign-in, eight providers racing for the best result.</p>
 
     <form id="searchForm" onsubmit="return doSearch();">
       <div class="search-bar">

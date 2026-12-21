@@ -25,7 +25,7 @@ export function createProvider(config: Config): QobuzProvider {
       guarded(config, 'monochrome', new MonochromeProvider(config)),
       guarded(config, 'deezer', new DeezerProvider(config)),
       undefined,
-      undefined,
+      guarded(config, 'instable', new InstableProvider(config)),
       guarded(config, 'netease', new NeteaseProvider(config)),
       guarded(config, 'kuwo', new KuwoProvider()),
       guarded(config, 'kugou', new KugouProvider()),

@@ -94,7 +94,11 @@ function toTrack(raw) {
         album: album && typeof album.title === 'string' ? album.title : undefined,
         duration: typeof raw.duration === 'number' ? raw.duration : undefined,
         artworkURL, format: maxBitDepth ? 'flac' : undefined,
-        audioQuality: maxBitDepth ? 'LOSSLESS' : undefined,
+        audioQuality: maxBitDepth
+            ? maxBitDepth >= 24
+                ? 'FLAC 24-bit'
+                : 'LOSSLESS'
+            : undefined,
     };
 }
 function isRecord(value) { return typeof value === 'object' && value !== null; }

@@ -98,7 +98,9 @@ export function loadConfig(env: Env = {}): Config {
       env.ELJOHNZC_BASE_URL ??
       "https://eljohnzc-addon.de.deplexo.com/4433c7caff7fd070309e",
     instableBaseUrl:
-      env.INSTABLE_BASE_URL ?? "https://instable.arcod.xyz",
+      env.ARCOD_BASE_URL ??
+      env.INSTABLE_BASE_URL ??
+      "https://arcod.xyz",
     neteaseBaseUrl:
       env.NETEASE_METING_BASE_URL ??
       env.NETEASE_BASE_URL ??

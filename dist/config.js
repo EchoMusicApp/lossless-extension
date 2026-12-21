@@ -51,7 +51,9 @@ export function loadConfig(env = {}) {
         deezerBaseUrl: env.DEEZER_BASE_URL ?? "https://dzr.tabs-vs-spaces.wtf",
         eljohnzcBaseUrl: env.ELJOHNZC_BASE_URL ??
             "https://eljohnzc-addon.de.deplexo.com/4433c7caff7fd070309e",
-        instableBaseUrl: env.INSTABLE_BASE_URL ?? "https://instable.arcod.xyz",
+        instableBaseUrl: env.ARCOD_BASE_URL ??
+            env.INSTABLE_BASE_URL ??
+            "https://arcod.xyz",
         neteaseBaseUrl: env.NETEASE_METING_BASE_URL ??
             env.NETEASE_BASE_URL ??
             "https://api.qijieya.cn/meting/",
