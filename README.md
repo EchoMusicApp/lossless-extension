@@ -13,11 +13,6 @@
   <a href="https://support.iad1tya.cyou">Support</a>
 </p>
 
-<p align="center">
-  <img src="https://img.shields.io/github/stars/EchoMusicApp/lossless-extension?style=flat" alt="GitHub stars">
-  <img src="https://img.shields.io/github/license/EchoMusicApp/lossless-extension?style=flat" alt="License: GPL-3.0">
-  <img src="https://img.shields.io/badge/audio-FLAC%20%2F%20Hi--Res-purple?style=flat" alt="Audio: FLAC / Hi-Res">
-</p>
 
 ---
 
