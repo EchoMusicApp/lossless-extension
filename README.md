@@ -3,16 +3,48 @@
 </p>
 
 <p align="center">
-  A self-hosted lossless audio addon for Echo Music, powered by multi-provider streaming.
+  <b>A self-hosted lossless audio addon for Echo Music, powered by multi-provider streaming.</b>
 </p>
 
+<p align="center">
+  <a href="https://github.com/EchoMusicApp/Echo-Music">Echo Music</a> ·
+  <a href="https://github.com/EchoMusicApp/Desktop">Desktop</a> ·
+  <a href="https://discord.gg/Xt5hgsJJuA">Discord</a> ·
+  <a href="https://support.iad1tya.cyou">Support</a>
+</p>
+
+<p align="center">
+  <img src="https://img.shields.io/github/stars/EchoMusicApp/lossless-extension?style=flat" alt="GitHub stars">
+  <img src="https://img.shields.io/github/license/EchoMusicApp/lossless-extension?style=flat" alt="License: GPL-3.0">
+  <img src="https://img.shields.io/badge/audio-FLAC%20%2F%20Hi--Res-purple?style=flat" alt="Audio: FLAC / Hi-Res">
+</p>
+
+---
+
+## Table of Contents
+
+- [Overview](#overview)
+- [Quick Setup](#quick-setup)
+- [Configuration](#configuration)
+- [Local Development](#local-development)
+- [Community](#community)
+- [Legal & Disclaimer](#legal--disclaimer)
+- [Credits](#credits)
+- [License](#license)
+
+---
+
 ## Overview
+
 
 Lossless Extension resolves lossless audio streams across multiple upstream providers in parallel, serving whichever responds first. It integrates directly into Echo Music to deliver FLAC and high-fidelity audio with automatic quality fallback.
 
 > **Note:** This addon is community-maintained and relies on third-party upstream providers. As a result, streams may stop working at any time without notice, though active efforts will always be made to restore functionality.
 
+---
+
 ## Quick Setup
+
 
 Pick one host: **Cloudflare Workers** (recommended, free tier works) or Vercel.
 
@@ -52,7 +84,10 @@ Copy your production URL (e.g. `https://lossless-extension.<account>.workers.dev
 3. Set an addon name (e.g. `Lossless`) and paste your deployment URL into **Server URL**.
 4. Save and enable the addon.
 
+---
+
 ## Configuration
+
 
 Custom upstream URLs and provider modes can be customized using environment variables:
 
@@ -89,7 +124,10 @@ Each route exposes standard addon endpoints:
 - `GET /search?q=<query>&quality=<quality>`
 - `GET /stream/:id`
 
+---
+
 ## Local Development
+
 
 Requires Node.js 22.12 or higher (the minimum Wrangler 4 supports). The request logic lives in `src/app.ts` (Web-standard `Request`/`Response`); `src/worker.ts` is the Cloudflare entry and `src/server.ts` the Node/Vercel adapter.
 
@@ -141,17 +179,33 @@ curl -i "http://localhost:8787/stream/<track_id>?quality=LOSSLESS"
 
 Behind a TLS proxy on Node (Vercel sets this automatically), set `TRUST_PROXY=1` or `PUBLIC_BASE_URL=https://your-host` so relay URLs come back as `https://`.
 
+---
+
+## Community
+
+- **Discord**: [Join the Echo Music Discord server](https://discord.gg/Xt5hgsJJuA) for support and discussion.
+- **Bugs & features**: open an issue in this repository, following its template.
+
+---
+
 ## Legal & Disclaimer
+
 
 - **No Media Stored:** This server operates as a real-time metadata resolver and stream relay. It keeps no audio on disk or in a cache. For hosts listed in `STREAM_PROXY_HOSTS` (default `tracks.monochrome.st`), audio passes through the server in memory while it plays. Set `STREAM_PROXY_HOSTS=""` to turn relaying off.
 - **Host Responsibility:** Users deploying and hosting this software are solely responsible for compliance with applicable local laws, regulations, and third-party terms of service.
 - **Availability:** This project is maintained on a best-effort community basis. Upstream provider endpoints may change or go offline without notice; fixes are developed to restore streaming as quickly as possible.
 - **Disclaimer:** This is an independent, community-driven project not affiliated with, endorsed by, or sponsored by Qobuz, Deezer, JioSaavn, or any upstream service providers.
 
+---
+
 ## Credits
+
 
 All source files and provider implementations provided by [Silly Kat](https://github.com/KATx-dev).
 
+---
+
 ## License
+
 
 Licensed under the [GNU General Public License v3.0](LICENSE).
